@@ -62,7 +62,7 @@ containers.
 | `optolink2mqtt.yaml` | Reference config: every option, commented, with its default value. Also loaded by tests. |
 | `Makefile` | Development targets (`make help`): setup, format, lint, test, build. Use them, see [Use the Makefile](#use-the-makefile). |
 | `.claude/settings.json` | Commands pre-authorized for agents (`make`, `actionlint`, `black --check`, `docker info`). |
-| `Dockerfile`, `docker-compose.yml` | Container image (Alpine, non-root user in `dialout`). |
+| `Dockerfile`, `docker-compose.yml`, `.dockerignore` | Container image (Alpine, non-root user in `dialout`). The builder stage copies the whole git checkout so hatch-vcs sees a clean tree: `.dockerignore` must list only untracked files, or the image version turns into `X.Y.Z.post1.dev0+g<hash>.d<date>`. |
 | `pyproject.toml`, `requirements.txt` | Packaging (hatchling + hatch-vcs). `requirements.txt` **is** the package's dependency list (via hatch-requirements-txt). |
 
 ## Architecture

@@ -8,13 +8,16 @@ FROM python:3.14-alpine AS builder
 RUN apk add build-base linux-headers git
 
 WORKDIR /build
-COPY requirements.txt pyproject.toml README.md ./
-COPY ./src ./src/
-COPY ./.git ./.git/
-
 RUN python -m pip install --upgrade pip
-RUN pip install --target=/build/deps -r requirements.txt
 RUN pip install build
+COPY requirements.txt ./
+RUN pip install --target=/build/deps -r requirements.txt
+
+# copy the whole git checkout, not just the files the wheel needs: hatch-vcs takes the
+# version from git, and any tracked file missing here would make the tree look dirty,
+# turning e.g. "2.0.0" into "2.0.0.post1.dev0+g<hash>.d<date>".
+# .dockerignore keeps out only untracked files (virtualenvs, caches, build outputs).
+COPY . ./
 RUN python -m build --wheel --outdir /build/wheel
 
 
