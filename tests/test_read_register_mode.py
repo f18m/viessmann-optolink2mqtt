@@ -189,8 +189,9 @@ def test_report_of_a_successful_read():
     assert "with the given parameters: -21.4" in report
     assert "unsigned little-endian:      65322" in report
     assert "unsigned big-endian:         11007" in report
-    assert "register: 0x0800" in report
-    assert "signed: true" in report
+    assert "    register:\n      address: 0x0800\n      length: 2\n" in report
+    assert "      signed: true\n      scale_factor: 0.1\n" in report
+    assert "    processing:\n      sampling_period_seconds: 60" in report
 
 
 def test_report_of_a_failed_read_has_no_decoded_value():

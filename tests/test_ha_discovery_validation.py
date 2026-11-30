@@ -15,17 +15,21 @@ from optolink2mqtt.optolinkvs2_register import OptolinkVS2Register  # noqa: E402
 def make_register_def(writable: bool, platform: str) -> dict:
     return {
         "name": "test_register",
-        "sampling_period_seconds": 60,
-        "register": 0x1000,
-        "length": 1,
-        "signed": False,
-        "writable": writable,
-        "scale_factor": 1.0,
-        "byte_filter": None,
-        "encoding": "little_endian",
-        "formatter": None,
-        "enum": None,
-        "type": "int",
+        "register": {
+            "address": 0x1000,
+            "length": 1,
+            "signed": False,
+            "writable": writable,
+            "scale_factor": 1.0,
+            "encoding": "little_endian",
+            "enum": None,
+            "type": "int",
+        },
+        "processing": {
+            "sampling_period_seconds": 60,
+            "byte_filter": None,
+            "formatter": None,
+        },
         "ha_discovery": {"name": "Test", "platform": platform},
     }
 

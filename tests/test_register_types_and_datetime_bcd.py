@@ -41,24 +41,32 @@ def make_register(
 ):
     reg = {
         "name": "holiday_program_start",
-        "sampling_period_seconds": 60,
-        "register": 0x2309,
-        "length": length,
-        "signed": False,
-        "writable": writable,
-        "type": type_,
-        "scale_factor": 1.0,
-        "byte_filter": None,
-        "encoding": "little_endian",
-        "formatter": None,
-        "enum": None,
+        "register": {
+            "address": 0x2309,
+            "length": length,
+            "signed": False,
+            "writable": writable,
+            "type": type_,
+            "scale_factor": 1.0,
+            "encoding": "little_endian",
+            "enum": None,
+        },
+        "processing": {
+            "sampling_period_seconds": 60,
+            "byte_filter": None,
+            "formatter": None,
+        },
         "ha_discovery": (
             None
             if platform is None
             else {"name": "Holiday Program Start", "platform": platform}
         ),
     }
-    reg.update(overrides)
+    for key, value in overrides.items():
+        if key in reg["processing"]:
+            reg["processing"][key] = value
+        else:
+            reg["register"][key] = value
     return OptolinkVS2Register(reg, "optolink2mqtt", tz)
 
 
@@ -295,27 +303,33 @@ def test_ha_discovery_for_datetime_platform():
 
 DATETIME_REGISTER = """
   - name: holiday_program_start
-    sampling_period_seconds: 600
-    register: 0x2309
-    length: 8
-    type: datetime_bcd
-    writable: true
+    register:
+      address: 0x2309
+      length: 8
+      type: datetime_bcd
+      writable: true
+    processing:
+      sampling_period_seconds: 600
     ha_discovery:
       name: "Holiday Program Start"
       platform: datetime
   - name: device_clock
-    sampling_period_seconds: 600
-    register: 0x08E0
-    length: 8
-    type: datetime_bcd
+    register:
+      address: 0x08E0
+      length: 8
+      type: datetime_bcd
+    processing:
+      sampling_period_seconds: 600
     ha_discovery:
       name: "Device Clock"
       platform: sensor
       device_class: timestamp
   - name: plain
-    sampling_period_seconds: 600
-    register: 0x0101
-    length: 2
+    register:
+      address: 0x0101
+      length: 2
+    processing:
+      sampling_period_seconds: 600
     ha_discovery:
       name: "Plain"
       platform: sensor
@@ -341,7 +355,11 @@ def test_config_defaults(tmp_path):
     cfg = load(tmp_path)
     assert cfg["optolink"]["timezone"] is None
     regs = cfg["registers_poll_list"]
-    assert [r["type"] for r in regs] == ["datetime_bcd", "datetime_bcd", "int"]
+    assert [r["register"]["type"] for r in regs] == [
+        "datetime_bcd",
+        "datetime_bcd",
+        "int",
+    ]
     # a date/time sensor is not a measurement, a numeric one is
     assert "state_class" not in regs[1]["ha_discovery"]
     assert regs[2]["ha_discovery"]["state_class"] == "measurement"
@@ -365,10 +383,12 @@ def test_config_invalid_type_is_rejected(tmp_path):
             tmp_path,
             registers="""
   - name: x
-    sampling_period_seconds: 10
-    register: 0x0101
-    length: 2
-    type: string
+    register:
+      address: 0x0101
+      length: 2
+      type: string
+    processing:
+      sampling_period_seconds: 10
 """,
         )
 

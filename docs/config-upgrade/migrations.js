@@ -4,17 +4,20 @@
 // user's comments, key order and formatting survive and the diff shows only real changes.
 // The YAML library is passed in by the caller (the page loads it from a CDN, tests from npm).
 //
-// To support a new config_version N+1: add a function converting N to N+1 to MIGRATIONS and
+// To support a new config_version N+1: add the steps converting N to N+1 to MIGRATIONS and
 // bump LATEST_VERSION, in the same PR that bumps Config.CONFIG_VERSION in config.py.
+// config_version follows the major version of optolink2mqtt: version 1 is the format of the
+// 1.x releases, version 2 the one of the 2.x releases.
 
 export const LATEST_VERSION = 2;
 
 // files written before "config_version" existed are version 1
 const DEFAULT_VERSION = 1;
 
-// MIGRATIONS[n] converts a version n file into a version n+1 one
+// MIGRATIONS[n] lists the steps converting a version n file into a version n+1 one; each
+// step edits the text produced by the previous one
 const MIGRATIONS = {
-  1: v1ToV2,
+  1: [addRegisterType, groupRegisterKeys],
 };
 
 // Returns { text, fromVersion, toVersion, notes: [{ level: "info" | "warning" | "error", message }] }.
@@ -28,9 +31,14 @@ export function upgradeConfig(text, YAML) {
     );
   }
   for (let v = fromVersion; v < LATEST_VERSION; v++) {
+    for (const step of MIGRATIONS[v]) {
+      const doc = parse(text, YAML);
+      const edits = [];
+      step(text, doc, YAML, edits, notes);
+      text = applyEdits(text, edits);
+    }
     const doc = parse(text, YAML);
     const edits = [];
-    MIGRATIONS[v](text, doc, YAML, edits, notes);
     setVersion(text, doc, v + 1, edits);
     text = applyEdits(text, edits);
   }
@@ -41,11 +49,11 @@ export function upgradeConfig(text, YAML) {
 // Migrations
 // ---------------------------------------------------------------------------
 
-// Version 2 introduced the register "type" (int, float, enum, datetime_bcd), defaulting to int:
+// Version 2, step 1: the register "type" (int, float, enum, datetime_bcd), defaulting to int:
 //  - a scale_factor other than 1 requires "type: float";
 //  - an "enum" dictionary requires "type: enum", and a scale_factor other than 1 is no longer
 //    allowed with it (version 1 ignored the scale factor of enum registers).
-function v1ToV2(text, doc, YAML, edits, notes) {
+function addRegisterType(text, doc, YAML, edits, notes) {
   const registers = doc.contents.get("registers_poll_list", true);
   if (!YAML.isSeq(registers)) {
     return;
@@ -59,7 +67,7 @@ function v1ToV2(text, doc, YAML, edits, notes) {
       notes.push({ level: "info", message: `${name}: already has a "type", left unchanged` });
       return;
     }
-    if (reg.has("<<")) {
+    if (hasMergeKey(reg)) {
       notes.push({
         level: "warning",
         message: `${name}: uses a YAML merge key ("<<"); check that the merged keys get the right "type"`,
@@ -102,6 +110,121 @@ function v1ToV2(text, doc, YAML, edits, notes) {
   });
 }
 
+// Version 2, step 2: the keys of each register entry are grouped into two sections, next to
+// "name" and "ha_discovery":
+//  - "register": what the device register is: "address" (was "register"), "length", "type",
+//    "signed", "scale_factor", "enum", "writable";
+//  - "processing": what optolink2mqtt does with it: "sampling_period_seconds", "byte_filter".
+// The moved keys keep their order, value, trailing comments, and the comment lines right above them.
+const V2_SECTIONS = {
+  register: {
+    register: "address",
+    length: "length",
+    type: "type",
+    signed: "signed",
+    scale_factor: "scale_factor",
+    enum: "enum",
+    writable: "writable",
+  },
+  processing: {
+    sampling_period_seconds: "sampling_period_seconds",
+    byte_filter: "byte_filter",
+  },
+};
+
+function groupRegisterKeys(text, doc, YAML, edits, notes) {
+  const registers = doc.contents.get("registers_poll_list", true);
+  if (!YAML.isSeq(registers)) {
+    return;
+  }
+  registers.items.forEach((reg, i) => {
+    if (!YAML.isMap(reg)) {
+      return;
+    }
+    const name = `register '${reg.get("name") ?? `#${i + 1}`}'`;
+    if (YAML.isMap(reg.get("register", true)) || reg.has("processing")) {
+      notes.push({ level: "info", message: `${name}: already has the "register" and "processing" sections, left unchanged` });
+      return;
+    }
+    if (reg.flow) {
+      notes.push({ level: "error", message: `${name}: written as a flow mapping ({...}); move its keys into "register" and "processing" by hand` });
+      return;
+    }
+    if (hasMergeKey(reg)) {
+      notes.push({
+        level: "warning",
+        message: `${name}: uses a YAML merge key ("<<"); move the merged keys into "register" and "processing" by hand`,
+      });
+    }
+
+    const keyStart = reg.items[0].key.range[0];
+    const indent = keyStart - lineStart(text, keyStart);
+    const moved = { register: [], processing: [] };
+    let firstLine = null;
+    for (const [idx, pair] of reg.items.entries()) {
+      if (!YAML.isScalar(pair.key)) {
+        continue;
+      }
+      const section = Object.keys(V2_SECTIONS).find((sec) => pair.key.value in V2_SECTIONS[sec]);
+      if (section === undefined) {
+        continue;
+      }
+      if (idx === 0) {
+        // e.g. "- sampling_period_seconds: 10": the key shares its line with the list item dash
+        notes.push({
+          level: "error",
+          message: `${name}: starts with "${pair.key.value}" instead of "name"; move its keys into "register" and "processing" by hand`,
+        });
+        return;
+      }
+      const span = pairSpan(text, pair, indent);
+      const newKey = V2_SECTIONS[section][pair.key.value];
+      let body = text.slice(span.start, span.end);
+      const k = pair.key.range[0] - span.start;
+      body = body.slice(0, k) + newKey + body.slice(pair.key.range[1] - span.start);
+      moved[section].push(body.replace(/^(?=.)/gm, "  "));
+      edits.push({ start: span.start, end: span.end + 1, insert: "" });
+      firstLine = firstLine === null ? span.start : Math.min(firstLine, span.start);
+      if (newKey !== pair.key.value) {
+        notes.push({ level: "info", message: `${name}: renamed "${pair.key.value}" to "${section}.${newKey}"` });
+      }
+    }
+    if (firstLine === null) {
+      notes.push({ level: "warning", message: `${name}: has none of the keys moved into "register" and "processing"` });
+      return;
+    }
+
+    let block = "";
+    for (const section of Object.keys(moved)) {
+      if (moved[section].length > 0) {
+        block += `${" ".repeat(indent)}${section}:\n${moved[section].join("\n")}\n`;
+      }
+    }
+    // inserted right before the first moved key (and its comments), so it never overlaps a removal
+    edits.push({ start: firstLine, end: firstLine, insert: block, before: true });
+    notes.push({ level: "info", message: `${name}: moved its keys into "register" and "processing"` });
+  });
+}
+
+// Returns the text range of the lines holding "pair" of a block mapping, with the comment
+// lines right above it (at the same indentation, with no blank line in between).
+// "end" is the offset of the newline ending the last line.
+function pairSpan(text, pair, indent) {
+  let start = lineStart(text, pair.key.range[0]);
+  const valueEnd = pair.value ? pair.value.range[1] : pair.key.range[1];
+  // range[1] may sit right after the trailing newline of a block value
+  let end = lineEnd(text, text[valueEnd - 1] === "\n" ? valueEnd - 1 : valueEnd);
+  while (start > 0) {
+    const prev = lineStart(text, start - 1);
+    const line = text.slice(prev, start - 1);
+    if (!/^\s*#/.test(line) || line.search(/\S/) !== indent) {
+      break;
+    }
+    start = prev;
+  }
+  return { start, end };
+}
+
 // ---------------------------------------------------------------------------
 // Helpers: parsing and text edits
 // ---------------------------------------------------------------------------
@@ -139,6 +262,11 @@ function setVersion(text, doc, version, edits) {
     const start = lineStart(text, doc.contents.items[0].key.range[0]);
     edits.push({ start, end: start, insert: `config_version: ${version}\n\n` });
   }
+}
+
+// YAML 1.1 parses the "<<" merge key as a Symbol, which map.has("<<") does not match
+function hasMergeKey(map) {
+  return map.items.some((p) => p.key?.value === "<<" || p.key?.value?.description === "<<");
 }
 
 function findPair(map, key, YAML) {
@@ -187,8 +315,9 @@ function lineEnd(text, offset) {
 }
 
 function applyEdits(text, edits) {
-  // apply from the end, so earlier offsets stay valid
-  edits.sort((a, b) => b.start - a.start);
+  // apply from the end, so earlier offsets stay valid; at the same offset, apply removals
+  // before the insertions flagged "before", so the inserted text lands in front of them
+  edits.sort((a, b) => b.start - a.start || Number(Boolean(a.before)) - Number(Boolean(b.before)));
   for (const e of edits) {
     text = text.slice(0, e.start) + e.insert + text.slice(e.end);
   }

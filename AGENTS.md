@@ -57,6 +57,7 @@ containers.
 | `src/optolink2mqtt/ha_support.py`, `ha_units.py` | Home Assistant platforms, device classes, state classes and units accepted in the config. |
 | `src/optolink2mqtt/_optolink2mqtt_version.py` | **Generated** by hatch-vcs at build time and gitignored. Do not create or edit it. |
 | `tests/` | pytest suite, one `test_<topic>.py` per area. No hardware needed (see [Testing](#testing)). |
+| `docs/old_config_formats/` | Frozen schema and example config of each `config_version` the current release no longer accepts. Don't edit them. |
 | `docs/config-upgrade/` | Static page (GitHub Pages) converting config files to the latest `config_version`; the conversions are in `migrations.js`. |
 | `optolink2mqtt.yaml` | Reference config: every option, commented, with its default value. Also loaded by tests. |
 | `Makefile` | Development targets (`make help`): setup, format, lint, test, build. Use them, see [Use the Makefile](#use-the-makefile). |
@@ -115,6 +116,10 @@ MQTT broker ───────────────────> MqttClien
 
 ### Registers and MQTT topics
 
+- Each entry of `registers_poll_list` has a `name` and three sections: `register` (the device register:
+  `address`, `length`, `type`, `encoding`, `signed`, `scale_factor`, `enum`, `writable`, `copy_from`),
+  `processing` (`sampling_period_seconds`, `byte_filter`, `formatter`) and the optional `ha_discovery`.
+  `Config.load()` keeps this nesting: code reads e.g. `entry["register"]["address"]`.
 - The register `type` alone decides how bytes are decoded; `ha_discovery` only shapes what Home Assistant
   sees, never the decoding. Types:
   - `int` (default): integer, optionally `signed`, little-endian unless `encoding: big_endian`;
@@ -128,8 +133,10 @@ MQTT broker ───────────────────> MqttClien
   `byte_filter` (`"b:<start>:<end>"`, both inclusive) decodes a slice of an `int` or `float` register.
   `formatter` is a Jinja2 template, rendered in a `SandboxedEnvironment` with the decoded value as `x`,
   whose output is published instead of the value; it is compiled at startup and refused on writable
-  registers. `same_read_as: <name>` copies `register` and `length` from another entry (resolved in
-  `Config._resolve_same_read_as()`); entries of a read group must share `sampling_period_seconds`.
+  registers, like `byte_filter` (a write would overwrite the bytes outside the filter).
+  `register.copy_from: <name>` copies the whole `register` section of another entry, except the keys
+  set next to it (resolved in `Config._resolve_copy_from()`, before the defaults are filled in);
+  entries of a read group must share `sampling_period_seconds`.
 - Topics: state `<publish_topic_prefix>/<sanitized name>`, command `<publish_topic_prefix>/<sanitized name>/set`
   (subscribed only for `writable` registers). Names are sanitized to `[a-z0-9_]`; two registers
   mapping to the same topic are rejected at startup.
@@ -143,8 +150,9 @@ MQTT broker ───────────────────> MqttClien
 - Lookup order: `$OPTOLINK2MQTT_CONFIG`, then the user config dir, then `/etc/optolink2mqtt/`
   (see `Config.get_default_config_file_name()`). The schema location can be overridden with
   `$OPTOLINK2MQTT_CONFIGSCHEMA`. `MQTT_BROKER_PASSWORD` / `MQTT_BROKER_PASSWORD_FILE` override the broker password.
-- After `Config.load()` every optional key of the `logging`, `optolink`, `mqtt` sections and of each
-  register exists, set to its default or `None`, so code reads `config["section"]["key"]` directly.
+- After `Config.load()` every optional key of the `logging`, `optolink`, `mqtt` sections and of the
+  `register` and `processing` sections of each register entry exists, set to its default or `None`,
+  so code reads `config["section"]["key"]` directly.
   Defaults live only in `Config._fill_defaults_*()`, never as fallbacks scattered in the code.
   Exception: some `ha_discovery` keys of a register (`min`, `max`, `step`, `mode`, ...) may be missing
   and are read with `.get()`.
@@ -200,7 +208,10 @@ Exit codes are part of the interface (systemd units, scripts, Docker restart pol
 - **Breaking config change**: bump `Config.CONFIG_VERSION` in `config.py` and `config_version` in
   `optolink2mqtt.yaml`, then add the conversion from the previous version to `MIGRATIONS` in
   `docs/config-upgrade/migrations.js` and bump its `LATEST_VERSION`. Each release accepts only its own
-  version; files without `config_version` are version 1.
+  version; files without `config_version` are version 1. `config_version` matches the major version
+  of optolink2mqtt, so a breaking config change goes with a new major release. Before bumping it,
+  copy the current schema and `optolink2mqtt.yaml` to `docs/old_config_formats/v<N>/` and add
+  them to its README.
 - **New Home Assistant discovery field**: add it to `register_ha_discovery` in the schema **and** to
   `optional_parameters` in `OptolinkVS2Register.get_ha_discovery_payload()`; new accepted values go in
   `ha_support.py` / `ha_units.py`.

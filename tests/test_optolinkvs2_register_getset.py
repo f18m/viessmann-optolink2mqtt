@@ -24,17 +24,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test reading unsigned integer without scaling"""
         reg_data = {
             "name": "Counter",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -48,17 +52,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test reading signed integer without scaling"""
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": True,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": True,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -72,17 +80,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test reading value with scale factor"""
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "type": "float",
-            "scale_factor": 0.1,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "type": "float",
+                "scale_factor": 0.1,
+                "encoding": "little_endian",
+                "enum": None,
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -96,17 +108,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test reading value with byte filter applied"""
         reg_data = {
             "name": "Filtered",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 4,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": "b:1:2",  # Use bytes 1-2 (inclusive)
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 4,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": "b:1:2",
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -123,17 +139,21 @@ class TestOptolinkVS2RegisterValueConversion:
         enum_dict = {0: "OFF", 1: "ON", 2: "STANDBY"}
         reg_data = {
             "name": "Status",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": enum_dict,
-            "type": "enum",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": enum_dict,
+                "type": "enum",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -147,17 +167,21 @@ class TestOptolinkVS2RegisterValueConversion:
         enum_dict = {0: "OFF", 1: "ON"}
         reg_data = {
             "name": "Status",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": enum_dict,
-            "type": "enum",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": enum_dict,
+                "type": "enum",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -169,17 +193,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test converting unsigned value to raw data"""
         reg_data = {
             "name": "Counter",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -191,17 +219,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test converting signed value to raw data"""
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": True,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": True,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -213,17 +245,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test converting value with scale factor to raw data"""
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": True,
-            "type": "float",
-            "scale_factor": 0.1,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": True,
+                "type": "float",
+                "scale_factor": 0.1,
+                "encoding": "little_endian",
+                "enum": None,
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -237,17 +273,21 @@ class TestOptolinkVS2RegisterValueConversion:
         enum_dict = {0: "OFF", 1: "ON", 2: "STANDBY"}
         reg_data = {
             "name": "Status",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": enum_dict,
-            "type": "enum",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": enum_dict,
+                "type": "enum",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -261,17 +301,21 @@ class TestOptolinkVS2RegisterValueConversion:
         enum_dict = {0: "OFF", 1: "ON"}
         reg_data = {
             "name": "Status",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": enum_dict,
-            "type": "enum",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": enum_dict,
+                "type": "enum",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -283,17 +327,21 @@ class TestOptolinkVS2RegisterValueConversion:
         """Test error handling when value overflows the register length"""
         reg_data = {
             "name": "Byte",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")

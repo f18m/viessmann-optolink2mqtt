@@ -141,9 +141,36 @@ If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-com
 
 This software accepts declarative configuration in YAML format. Use [optolink2mqtt.yaml](./optolink2mqtt.yaml) as the reference for the supported syntax and configuration structure.
 
+### Register entries
+
+Each entry of `registers_poll_list` has a `name`, which also gives its MQTT topic, and up to three sections:
+
+| Section | Keys | Purpose |
+|---|---|---|
+| `register` | `address`, `length`, `type`, `encoding`, `signed`, `scale_factor`, `enum`, `writable`, `copy_from` | the register of the Viessmann device, and how its bytes are decoded |
+| `processing` | `sampling_period_seconds` (mandatory), `byte_filter`, `formatter` | how often the register is polled, and how the decoded value is transformed |
+| `ha_discovery` | see [optolink2mqtt.yaml](./optolink2mqtt.yaml) | how the value is presented to Home Assistant (optional) |
+
+```yaml
+  - name: external_temperature
+    register:
+      address: 0x0101
+      length: 2
+      type: float
+      scale_factor: 0.1
+      signed: true
+    processing:
+      sampling_period_seconds: 10
+    ha_discovery:
+      name: "External Temperature"
+      platform: sensor
+      device_class: temperature
+      unit_of_measurement: "°C"
+```
+
 ### Register types
 
-The `type` attribute of each register in `registers_poll_list` says how its bytes are decoded:
+The `register.type` attribute of each entry says how its bytes are decoded:
 
 | `type` | Bytes | Published value |
 |---|---|---|
@@ -159,39 +186,45 @@ In Home Assistant, use the `datetime` platform for a writable register (Home Ass
 
 ### Byte order, formatting and split registers
 
-Some registers pack several values, e.g. the 8-byte device identification block at `0x00F8`. Three optional register attributes help to publish each value on its own:
+Some registers pack several values, e.g. the 8-byte device identification block at `0x00F8`. These optional attributes help to publish each value on its own:
 
 | Attribute | Meaning | Default |
 |---|---|---|
-| `byte_filter` | decode only bytes `b:<start>:<end>` (both inclusive, zero-based) | all bytes |
-| `encoding` | byte order of `int`, `float` and `enum` registers: `little_endian` or `big_endian` (keep the address order) | `little_endian` |
-| `formatter` | [Jinja2 template](https://jinja.palletsprojects.com/en/stable/templates/) rendering the decoded value `x` into the published string, e.g. `"0x{{ '%04X' \| format(x) }}"`. Read-only registers only. | none |
-| `same_read_as` | name of another entry whose `register` and `length` are reused, instead of setting them | none |
+| `processing.byte_filter` | decode only bytes `b:<start>:<end>` (both inclusive, zero-based) | all bytes |
+| `register.encoding` | byte order of `int`, `float` and `enum` registers: `little_endian` or `big_endian` (keep the address order) | `little_endian` |
+| `processing.formatter` | [Jinja2 template](https://jinja.palletsprojects.com/en/stable/templates/) rendering the decoded value `x` into the published string, e.g. `"0x{{ '%04X' \| format(x) }}"`. Read-only registers only. | none |
+| `register.copy_from` | name of another entry whose whole `register` section is copied; the keys set next to `copy_from` override the copied ones, except `address` and `length`, which cannot be set with it | none |
 
-All entries with the same register address and length are read from the device only once per poll and decoded for each of them, so they must have the same `sampling_period_seconds`. For example, with the bytes `20 CB 04 60 00 00 01 0A`:
+A writable register cannot have a `byte_filter`, since a write sets all of its bytes: when copying from a writable entry, set `writable: false`.
+
+All entries with the same register address and length are read from the device only once per poll and decoded for each of them, so they must have the same `processing.sampling_period_seconds`. For example, with the bytes `20 CB 04 60 00 00 01 0A`:
 
 ```yaml
   - name: device_code
-    sampling_period_seconds: 3600
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:1"
-    encoding: big_endian
-    formatter: "{{ '%04X' | format(x) }}"   # publishes "20CB"
+    register:
+      address: 0x00F8
+      length: 8
+      encoding: big_endian
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:0:1"
+      formatter: "{{ '%04X' | format(x) }}"   # publishes "20CB"
   - name: device_hardware_index
-    sampling_period_seconds: 3600
-    same_read_as: device_code
-    byte_filter: "b:2:2"
-    formatter: "0x{{ '%02X' | format(x) }}" # publishes "0x04"
+    register:
+      copy_from: device_code
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:2:2"
+      formatter: "0x{{ '%02X' | format(x) }}" # publishes "0x04"
 ```
 
 Formatters run in a Jinja2 sandbox and are checked at startup; a formatter failing on a value at runtime logs an error and skips publishing that value. A sensor with a formatter gets no default `state_class`, since its value may not be a number.
 
 ### Configuration version
 
-The top-level `config_version` key says which version of the configuration format a file is written for. Each optolink2mqtt release accepts exactly one version and refuses to start (exit code 2) with any other, explaining why. Files without `config_version` are version 1.
+The top-level `config_version` key says which version of the configuration format a file is written for. Each optolink2mqtt release accepts exactly one version and refuses to start (exit code 2) with any other, explaining why. Files without `config_version` are version 1. The version matches the major version of optolink2mqtt: 1.x releases use version 1, 2.x releases version 2. Version 2 moved the keys of each register entry into the `register` and `processing` sections, renaming `register` to `address`, and requires a `type` for scaled and enumerated registers.
 
-When a release bumps the version, convert your file with the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/): paste the current file and copy the converted one, with the changes highlighted. It runs entirely in your browser.
+When a release bumps the version, convert your file with the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/): paste the current file and copy the converted one, with the changes highlighted. It runs entirely in your browser. The schema and example file of each older version are kept in [docs/old_config_formats](./docs/old_config_formats/).
 
 ## How to discover register addresses/length/encoding
 
