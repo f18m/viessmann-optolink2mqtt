@@ -17,9 +17,11 @@ def load(tmp_path, mqtt_extra="", broker="    port: 1883\n", registers=None):
     if registers is None:
         registers = """
   - name: external_temperature
-    sampling_period_seconds: 10
-    register: 0x0101
-    length: 2
+    register:
+      address: 0x0101
+      length: 2
+    processing:
+      sampling_period_seconds: 10
 """
     text = (
         "config_version: 2\noptolink:\n  serial_port: /dev/null\n"
@@ -64,9 +66,11 @@ def test_invalid_qos_is_rejected(tmp_path, qos):
 def test_invalid_register_length_is_rejected(tmp_path, length):
     registers = f"""
   - name: r
-    sampling_period_seconds: 10
-    register: 0x0101
-    length: {length}
+    register:
+      address: 0x0101
+      length: {length}
+    processing:
+      sampling_period_seconds: 10
 """
     with pytest.raises(ValueError, match="length"):
         load(tmp_path, registers=registers)
@@ -74,19 +78,21 @@ def test_invalid_register_length_is_rejected(tmp_path, length):
 
 ENUM_REGISTER = """
   - name: mode
-    sampling_period_seconds: 10
-    register: 0xB000
-    length: 1
-    type: enum
-    enum:
+    register:
+      address: 0xB000
+      length: 1
+      type: enum
+      enum:
 {entries}
+    processing:
+      sampling_period_seconds: 10
 """
 
 
 def test_enum_with_integer_keys_is_accepted(tmp_path):
     cfg = load(
         tmp_path,
-        registers=ENUM_REGISTER.format(entries='      0: "Off"\n      0x01: "On"'),
+        registers=ENUM_REGISTER.format(entries='        0: "Off"\n        0x01: "On"'),
     )
 
     reg = OptolinkVS2Register(cfg["registers_poll_list"][0], "prefix")
@@ -98,9 +104,9 @@ def test_enum_with_integer_keys_is_accepted(tmp_path):
     "entries",
     [
         # a quoted key is a string: it would never match the integer raw value
-        '      "0": "Off"',
+        '        "0": "Off"',
         # an unquoted On is a boolean in YAML, not a label
-        "      1: On",
+        "        1: On",
     ],
 )
 def test_enum_with_non_integer_key_or_non_string_label_is_rejected(tmp_path, entries):
@@ -110,15 +116,19 @@ def test_enum_with_non_integer_key_or_non_string_label_is_rejected(tmp_path, ent
 
 SPLIT_REGISTER = """
   - name: low_byte
-    sampling_period_seconds: 10
-    register: 0x0101
-    length: 2
-    {filter_low}
+    register:
+      address: 0x0101
+      length: 2
+    processing:
+      sampling_period_seconds: 10
+      {filter_low}
   - name: high_byte
-    sampling_period_seconds: 10
-    register: 0x0101
-    length: 2
-    {filter_high}
+    register:
+      address: 0x0101
+      length: 2
+    processing:
+      sampling_period_seconds: 10
+      {filter_high}
 """
 
 

@@ -23,9 +23,11 @@ mqtt:
     port: 1883
 registers_poll_list:
   - name: outside_temperature
-    sampling_period_seconds: 10
-    register: 0x0101
-    length: 2
+    register:
+      address: 0x0101
+      length: 2
+    processing:
+      sampling_period_seconds: 10
     ha_discovery:
       name: "Outside Temperature"
       platform: sensor
@@ -33,9 +35,11 @@ registers_poll_list:
       unit_of_measurement: "°C"
       value_template: "{{ value | float }}"
   - name: pump
-    sampling_period_seconds: 10
-    register: 0x0484
-    length: 1
+    register:
+      address: 0x0484
+      length: 1
+    processing:
+      sampling_period_seconds: 10
     ha_discovery:
       name: "Pump"
       platform: binary_sensor
@@ -43,10 +47,12 @@ registers_poll_list:
       payload_on: "1"
       payload_off: "0"
   - name: dhw_temperature_set
-    sampling_period_seconds: 10
-    register: 0x6000
-    length: 2
-    writable: true
+    register:
+      address: 0x6000
+      length: 2
+      writable: true
+    processing:
+      sampling_period_seconds: 10
     ha_discovery:
       name: "DHW Set Temperature"
       platform: number

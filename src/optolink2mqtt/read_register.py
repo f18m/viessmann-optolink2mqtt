@@ -140,17 +140,21 @@ def build_register(args: argparse.Namespace) -> OptolinkVS2Register:
     return OptolinkVS2Register(
         {
             "name": f"register_0x{args.address:04x}",
-            "sampling_period_seconds": 60,
-            "register": args.address,
-            "length": args.length,
-            "signed": args.signed,
-            "writable": False,
-            "type": "float" if args.scale_factor != 1.0 else "int",
-            "scale_factor": args.scale_factor,
-            "byte_filter": args.byte_filter,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
+            "register": {
+                "address": args.address,
+                "length": args.length,
+                "type": "float" if args.scale_factor != 1.0 else "int",
+                "encoding": "little_endian",
+                "signed": args.signed,
+                "scale_factor": args.scale_factor,
+                "enum": None,
+                "writable": False,
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": args.byte_filter,
+                "formatter": None,
+            },
             "ha_discovery": None,
         },
         mqtt_base_topic="",
@@ -276,16 +280,20 @@ def format_register_details(
         "",
         "Configuration snippet for 'registers_poll_list' (adjust name and sampling period)",
         f"  - name: register_0x{reg.address:04x}",
-        "    sampling_period_seconds: 60",
-        f"    register: 0x{reg.address:04X}",
-        f"    length: {reg.length}",
-        f"    type: {reg.type}",
-        f"    signed: {str(reg.signed).lower()}",
+        "    register:",
+        f"      address: 0x{reg.address:04X}",
+        f"      length: {reg.length}",
+        f"      type: {reg.type}",
+        f"      signed: {str(reg.signed).lower()}",
     ]
     if reg.scale_factor != 1.0:
-        lines.append(f"    scale_factor: {_fmt_number(reg.scale_factor)}")
+        lines.append(f"      scale_factor: {_fmt_number(reg.scale_factor)}")
+    lines += [
+        "    processing:",
+        "      sampling_period_seconds: 60",
+    ]
     if reg.byte_filter:
-        lines.append(f'    byte_filter: "{reg.byte_filter}"')
+        lines.append(f'      byte_filter: "{reg.byte_filter}"')
     return "\n".join(lines)
 
 

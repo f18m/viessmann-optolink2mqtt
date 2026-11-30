@@ -40,17 +40,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         # Should not raise exception
@@ -75,17 +79,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Pump",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -109,17 +117,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
 
@@ -145,17 +157,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
 
@@ -181,17 +197,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Status",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": False,  # not writable!
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
 
@@ -217,17 +237,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Status",
-            "sampling_period_seconds": 60,
-            "register": 0x0000,
-            "length": 1,
-            "signed": False,
-            "writable": True,  # writable!
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0000,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
 
@@ -239,17 +263,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         """Test HomeAssistant unique ID generation"""
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x00F8,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x00F8,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -275,17 +303,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x00F8,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x00F8,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -313,17 +345,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x00F8,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "type": "float",
-            "scale_factor": 0.1,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
+            "register": {
+                "address": 0x00F8,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "type": "float",
+                "scale_factor": 0.1,
+                "encoding": "little_endian",
+                "enum": None,
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -361,17 +397,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Pump",
-            "sampling_period_seconds": 60,
-            "register": 0x0050,
-            "length": 1,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x0050,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -408,17 +448,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Mode",
-            "sampling_period_seconds": 60,
-            "register": 0x0020,
-            "length": 1,
-            "signed": False,
-            "writable": True,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": enum_dict,
-            "type": "enum",
+            "register": {
+                "address": 0x0020,
+                "length": 1,
+                "signed": False,
+                "writable": True,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": enum_dict,
+                "type": "enum",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -455,17 +499,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x00F8,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x00F8,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")
@@ -496,17 +544,21 @@ class TestOptolinkVS2RegisterHomeAssistant:
         }
         reg_data = {
             "name": "Temperature",
-            "sampling_period_seconds": 60,
-            "register": 0x00F8,
-            "length": 2,
-            "signed": False,
-            "writable": False,
-            "scale_factor": 1.0,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": None,
-            "type": "int",
+            "register": {
+                "address": 0x00F8,
+                "length": 2,
+                "signed": False,
+                "writable": False,
+                "scale_factor": 1.0,
+                "encoding": "little_endian",
+                "enum": None,
+                "type": "int",
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": ha_discovery,
         }
         reg = OptolinkVS2Register(reg_data, "home/device")

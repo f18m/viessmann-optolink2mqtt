@@ -27,21 +27,25 @@ def make_register(length=1, signed=False, scale_factor=1.0, enum=None):
     return OptolinkVS2Register(
         {
             "name": "Test Register",
-            "sampling_period_seconds": 60,
-            "register": 0x6300,
-            "length": length,
-            "signed": signed,
-            "writable": True,
-            "scale_factor": scale_factor,
-            "byte_filter": None,
-            "encoding": "little_endian",
-            "formatter": None,
-            "enum": enum,
-            "type": (
-                "enum"
-                if enum is not None
-                else ("float" if scale_factor != 1.0 else "int")
-            ),
+            "register": {
+                "address": 0x6300,
+                "length": length,
+                "signed": signed,
+                "writable": True,
+                "scale_factor": scale_factor,
+                "encoding": "little_endian",
+                "enum": enum,
+                "type": (
+                    "enum"
+                    if enum is not None
+                    else ("float" if scale_factor != 1.0 else "int")
+                ),
+            },
+            "processing": {
+                "sampling_period_seconds": 60,
+                "byte_filter": None,
+                "formatter": None,
+            },
             "ha_discovery": None,
         },
         "optolink2mqtt/test",

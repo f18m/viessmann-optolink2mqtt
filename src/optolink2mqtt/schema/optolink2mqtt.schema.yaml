@@ -44,22 +44,28 @@ mqtt_broker:
   certfile: str(required=False)
   keyfile: str(required=False)
 ---
-register_definition: 
+register_definition:
   name: str()
-  sampling_period_seconds: int(min=1)
-  # either "register" and "length", or "same_read_as" (copying them from another entry) are required
-  register: int(required=False)
+  register: include('register_register')
+  processing: include('register_processing')
+  ha_discovery: include('register_ha_discovery',required=False) # no HomeAssistant discovery by default
+---
+register_register:
+  # either "address" and "length", or "copy_from" (copying them from another entry) are required
+  address: int(required=False)
   length: int(min=1, max=250, required=False) # 250 is the largest data length of a VS2 telegram
-  same_read_as: str(required=False) # name of another entry whose register and length are reused
+  copy_from: str(required=False) # name of another entry whose "register" section is copied; keys set here win
   type: enum('int', 'float', 'enum', 'datetime_bcd', required=False) # defaults to int
   encoding: enum('little_endian', 'big_endian', required=False) # byte order; defaults to little_endian
-  formatter: str(required=False) # Jinja2 template applied to the decoded value 'x'; defaults to none
   signed: bool(required=False) # defaults to false
-  writable: bool(required=False) # defaults to false
-  byte_filter: str(required=False) # defaults to no byte filter
-  enum: map(str(), key=int(), required=False)  # integer raw value -> label; defaults to no enumeration
   scale_factor: num(min=0, required=False) # defaults to 1
-  ha_discovery: include('register_ha_discovery',required=False) # no HomeAssistant discovery by default
+  enum: map(str(), key=int(), required=False)  # integer raw value -> label; defaults to no enumeration
+  writable: bool(required=False) # defaults to false
+---
+register_processing:
+  sampling_period_seconds: int(min=1)
+  byte_filter: str(required=False) # defaults to no byte filter
+  formatter: str(required=False) # Jinja2 template applied to the decoded value 'x'; defaults to none
 ---
 register_ha_discovery:
   # name and platform are the only 2 required fields:

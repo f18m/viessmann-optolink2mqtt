@@ -83,35 +83,41 @@ class OptolinkVS2Register:
         device_timezone: tzinfo | None = None,
     ):
         """
+        reg is an entry of 'registers_poll_list', with its "register" and "processing"
+        sections, as returned by Config.load() (i.e. with every default filled in).
         device_timezone is the timezone of the Viessmann device clock, used only by
         datetime_bcd registers; None means the local timezone of the host.
         """
         # basic metadata
         self.name = reg["name"]
         self.sanitized_name = self._sanitize_name(self.name)
-        self.sampling_period_sec = reg["sampling_period_seconds"]
+        register = reg["register"]
+        processing = reg["processing"]
+        self.sampling_period_sec = processing["sampling_period_seconds"]
         self.mqtt_base_topic = mqtt_base_topic
         if self.mqtt_base_topic.endswith("/"):
             self.mqtt_base_topic = self.mqtt_base_topic[:-1]
 
         # register definition
-        self.address = int(reg["register"])
-        self.length = int(reg["length"])
-        self.signed = bool(reg["signed"])
-        self.writable = bool(reg["writable"])
-        self.scale_factor = float(reg["scale_factor"])
+        self.address = int(register["address"])
+        self.length = int(register["length"])
+        self.signed = bool(register["signed"])
+        self.writable = bool(register["writable"])
+        self.scale_factor = float(register["scale_factor"])
+        self.enum_dict = register["enum"]
+        self.type = register["type"]
+        self.encoding = register["encoding"]
+
+        # processing applied to the raw data read from the device:
         # byte_filter is either None or a string in the format "b:<start>:<end>" (inclusive)
-        self.byte_filter = reg["byte_filter"]
+        self.byte_filter = processing["byte_filter"]
         self._byte_filter_slice = self._parse_byte_filter(self.byte_filter)
-        self.enum_dict = reg["enum"]
-        self.type = reg["type"]
-        self.encoding = reg["encoding"]
         self.device_timezone = device_timezone
         self.check_type_validity()
         self._byteorder = OptolinkVS2Register.SUPPORTED_ENCODINGS[self.encoding]
 
         # optional Jinja2 template applied to the decoded value before publishing it
-        self.formatter = reg["formatter"]
+        self.formatter = processing["formatter"]
         self._formatter_template = self._compile_formatter(self.formatter)
 
         # the type cannot change, so the decoder and encoder are chosen once here
@@ -204,6 +210,18 @@ class OptolinkVS2Register:
         if self.type == cls.TYPE_ENUM and self.enum_dict is None:
             raise ValueError(
                 f"Register '{self.name}' has type '{cls.TYPE_ENUM}' but no 'enum' dictionary"
+            )
+
+        if self.writable and self._byte_filter_slice not in (
+            None,
+            slice(0, self.length),
+        ):
+            # a write encodes the value over the whole register length, so it would
+            # overwrite the bytes outside the filter
+            raise ValueError(
+                f"Register '{self.name}' is writable but its byte_filter '{self.byte_filter}' "
+                "selects only part of the register; a writable register must decode all of "
+                "its bytes"
             )
 
         if self.scale_factor != 1.0 and self.type != cls.TYPE_FLOAT:

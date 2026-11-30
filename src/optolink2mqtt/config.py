@@ -17,6 +17,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import copy
 import os
 import logging
 import yaml
@@ -159,11 +160,13 @@ class Config:
         self._check_mqtt_broker_security()
 
         # add default values for optional configuration parameters in registers_poll_list
+        # copy_from is resolved first, so it copies only the keys written in the file,
+        # and the defaults fill what neither entry sets
+        Config._resolve_copy_from(filename, self.config["registers_poll_list"])
         validated_registers = []
         for reg in self.config["registers_poll_list"]:
             validated_registers.append(self._fill_defaults_register(reg))
         self.config["registers_poll_list"] = validated_registers
-        Config._resolve_same_read_as(filename, validated_registers)
 
         Config._check_shared_reads(filename, validated_registers)
 
@@ -181,34 +184,40 @@ class Config:
         # different bytes of it, i.e. if all its entries have a byte_filter
         regs_by_address = {}
         for r in registers:
-            regs_by_address.setdefault(r["register"], []).append(r)
+            regs_by_address.setdefault(r["register"]["address"], []).append(r)
         for addr, regs in regs_by_address.items():
-            if len(regs) > 1 and any(r["byte_filter"] is None for r in regs):
+            if len(regs) > 1 and any(
+                r["processing"]["byte_filter"] is None for r in regs
+            ):
                 raise ValueError(
                     f"Configuration file '{filename}' is invalid: the register address 0x{addr:04X} is present "
                     f"more than once in 'registers_poll_list' ({', '.join(r['name'] for r in regs)}); "
-                    "this is allowed only if every entry for that address has a 'byte_filter'"
+                    "this is allowed only if every entry for that address has a 'processing.byte_filter'"
                 )
 
         # entries with the same address and length are read once and decoded for each
         # of them (see Optolink2MqttApp), so they must share the sampling period
         regs_by_read = {}
         for r in registers:
-            regs_by_read.setdefault((r["register"], r["length"]), []).append(r)
+            key = (r["register"]["address"], r["register"]["length"])
+            regs_by_read.setdefault(key, []).append(r)
         for (addr, length), regs in regs_by_read.items():
-            periods = {r["sampling_period_seconds"] for r in regs}
+            periods = {r["processing"]["sampling_period_seconds"] for r in regs}
             if len(periods) > 1:
                 raise ValueError(
                     f"Configuration file '{filename}' is invalid: the entries reading register 0x{addr:04X} "
                     f"with length {length} ({', '.join(r['name'] for r in regs)}) share a single read, "
-                    f"so they must have the same 'sampling_period_seconds' (found {sorted(periods)})"
+                    f"so they must have the same 'processing.sampling_period_seconds' (found {sorted(periods)})"
                 )
 
     @staticmethod
-    def _resolve_same_read_as(filename: str, registers: list) -> None:
+    def _resolve_copy_from(filename: str, registers: list) -> None:
         """
-        Fills the "register" and "length" of every entry using "same_read_as" with those of
-        the entry it names, and checks that every other entry has both of them.
+        Fills the "register" section of every entry using "register.copy_from" with every key
+        of the "register" section of the entry it names, except the keys the entry sets itself,
+        which win; "address" and "length" cannot be set next to "copy_from", since they define
+        the read shared by both entries. Checks that every other entry has "address" and "length".
+        Runs before the defaults are filled in, so only the keys written in the file are copied.
         Raises ValueError if the configuration is not coherent.
         """
         by_name = {}
@@ -216,25 +225,26 @@ class Config:
             by_name.setdefault(r["name"], []).append(r)
 
         for r in registers:
-            target_name = r["same_read_as"]
+            reg = r["register"]
+            target_name = reg.get("copy_from")
             if target_name is None:
-                missing = [k for k in ("register", "length") if k not in r]
+                missing = [k for k in ("address", "length") if k not in reg]
                 if missing:
                     raise ValueError(
                         f"Configuration file '{filename}' is invalid: register '{r['name']}' has no "
-                        f"{' and no '.join(repr(k) for k in missing)}; set both 'register' and 'length', "
-                        "or 'same_read_as'"
+                        f"{' and no '.join(repr('register.' + k) for k in missing)}; set both "
+                        "'register.address' and 'register.length', or 'register.copy_from'"
                     )
                 continue
 
             prefix = (
                 f"Configuration file '{filename}' is invalid: register '{r['name']}' has "
-                f"'same_read_as: {target_name}'"
+                f"'register.copy_from: {target_name}'"
             )
-            if "register" in r or "length" in r:
+            if "address" in reg or "length" in reg:
                 raise ValueError(
-                    f"{prefix} and also 'register' or 'length'; remove them, they are copied "
-                    f"from '{target_name}'"
+                    f"{prefix} and also 'register.address' or 'register.length'; remove them, "
+                    f"they are copied from '{target_name}'"
                 )
             targets = by_name.get(target_name, [])
             if len(targets) != 1:
@@ -246,13 +256,16 @@ class Config:
                         else f"{len(targets)} entries have that name"
                     )
                 )
-            target = targets[0]
-            if target is r or target["same_read_as"] is not None:
+            target = targets[0]["register"]
+            if target is reg or target.get("copy_from") is not None:
                 raise ValueError(
-                    f"{prefix}, but it must name an entry that defines 'register' and 'length' itself"
+                    f"{prefix}, but it must name an entry that defines 'register.address' and "
+                    "'register.length' itself"
                 )
-            r["register"] = target["register"]
-            r["length"] = target["length"]
+            for key, value in target.items():
+                if key not in reg:
+                    # deep copy, so the entries never share a mutable value like "enum"
+                    reg[key] = copy.deepcopy(value)
 
     @staticmethod
     def _get_config_version(filename: str, data) -> int:
@@ -414,46 +427,54 @@ class Config:
                 "set 'mqtt.broker.tls: true' if the broker supports it"
             )
 
-    # default values of the optional register keys that need no further validation;
-    # "register" and "length" have no default, see _resolve_same_read_as()
+    # default values of the optional keys of the "register" section of a register entry
+    # that need no further validation; "address" and "length" have no default,
+    # see _resolve_copy_from()
     REGISTER_DEFAULTS = {
-        "signed": False,
-        "writable": False,
-        "byte_filter": None,
-        "enum": None,
         "type": "int",
         "encoding": "little_endian",
-        "formatter": None,
-        "same_read_as": None,
+        "signed": False,
+        "enum": None,
+        "writable": False,
+        "copy_from": None,
     }
 
-    def _fill_defaults_register(self, reg: dict) -> dict:
-        # NOTE: "sampling_period_seconds" is mandatory in the schema, so it has no default
+    # default values of the optional keys of the "processing" section of a register entry;
+    # "sampling_period_seconds" is mandatory in the schema, so it has no default
+    PROCESSING_DEFAULTS = {
+        "byte_filter": None,
+        "formatter": None,
+    }
+
+    def _fill_defaults_register(self, entry: dict) -> dict:
+        reg = entry["register"]
         for key, default in Config.REGISTER_DEFAULTS.items():
             reg.setdefault(key, default)
+        for key, default in Config.PROCESSING_DEFAULTS.items():
+            entry["processing"].setdefault(key, default)
         if "scale_factor" not in reg:
             reg["scale_factor"] = 1.0
         else:
             # ensure scale_factor is a float
             if float(reg["scale_factor"]) <= 0.0:
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'scale_factor' attribute in configuration file: shall be greater than zero"
+                    f"{entry['name']}: Invalid 'register.scale_factor' attribute in configuration file: shall be greater than zero"
                 )
 
-        if "ha_discovery" not in reg:
+        if "ha_discovery" not in entry:
             # HA discovery disabled for this task:
-            reg["ha_discovery"] = None
+            entry["ha_discovery"] = None
         else:
-            h = reg["ha_discovery"]
+            h = entry["ha_discovery"]
 
             # name is required and shall be non-empty
             if "name" not in h:
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'ha_discovery.name' attribute in configuration file: missing"
+                    f"{entry['name']}: Invalid 'ha_discovery.name' attribute in configuration file: missing"
                 )
             if h["name"] == "":
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'ha_discovery.name' attribute in configuration file: empty"
+                    f"{entry['name']}: Invalid 'ha_discovery.name' attribute in configuration file: empty"
                 )
 
             # optional parameters with defaults:
@@ -463,13 +484,13 @@ class Config:
                 h["platform"] = "sensor"
             elif h["platform"] not in HA_SUPPORTED_PLATFORMS:
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'ha_discovery.platform' attribute in configuration file: {h['platform']}. Expected one of {HA_SUPPORTED_PLATFORMS}"
+                    f"{entry['name']}: Invalid 'ha_discovery.platform' attribute in configuration file: {h['platform']}. Expected one of {HA_SUPPORTED_PLATFORMS}"
                 )
             if "device_class" not in h:
                 h["device_class"] = None
             elif h["device_class"] not in HA_SUPPORTED_DEVICE_CLASSES[h["platform"]]:
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'ha_discovery.device_class' attribute in configuration file: {h['device_class']}. Expected one of {HA_SUPPORTED_DEVICE_CLASSES}"
+                    f"{entry['name']}: Invalid 'ha_discovery.device_class' attribute in configuration file: {h['device_class']}. Expected one of {HA_SUPPORTED_DEVICE_CLASSES}"
                 )
 
             if (
@@ -477,7 +498,7 @@ class Config:
                 and h["unit_of_measurement"] not in HA_MEASUREMENT_UNITS
             ):
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'ha_discovery.unit_of_measurement' attribute in configuration file: {h['unit_of_measurement']}. Expected one of {HA_MEASUREMENT_UNITS}"
+                    f"{entry['name']}: Invalid 'ha_discovery.unit_of_measurement' attribute in configuration file: {h['unit_of_measurement']}. Expected one of {HA_MEASUREMENT_UNITS}"
                 )
 
             if "state_class" not in h:
@@ -491,7 +512,7 @@ class Config:
                 if (
                     h["platform"] == "sensor"
                     and reg["type"] in ("int", "float")
-                    and reg["formatter"] is None
+                    and entry["processing"]["formatter"] is None
                     and h["device_class"]
                     not in HA_UNSUPPORTED_DEVICE_CLASSES_FOR_MEASUREMENTS
                 ):
@@ -501,7 +522,7 @@ class Config:
                 and h["state_class"] not in HA_SUPPORTED_STATE_CLASSES
             ):
                 raise ValueError(
-                    f"{reg['name']}: Invalid 'ha_discovery.state_class' attribute in configuration file: {h['state_class']}. Expected one of {HA_SUPPORTED_STATE_CLASSES}"
+                    f"{entry['name']}: Invalid 'ha_discovery.state_class' attribute in configuration file: {h['state_class']}. Expected one of {HA_SUPPORTED_STATE_CLASSES}"
                 )
 
             # optional parameters without defaults:
@@ -519,9 +540,9 @@ class Config:
                     # create the key but set its value to None
                     h[o] = None
 
-            reg["ha_discovery"] = h
+            entry["ha_discovery"] = h
 
-        return reg
+        return entry
 
     # values accepted for logging.level (WARN and ERR are kept for backward compatibility)
     LOGGING_LEVELS = {

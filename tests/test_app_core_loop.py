@@ -27,9 +27,11 @@ registers_poll_list:
 
 REGISTER = """
   - name: reg{i}
-    sampling_period_seconds: 600
-    register: {addr}
-    length: 2
+    register:
+      address: {addr}
+      length: 2
+    processing:
+      sampling_period_seconds: 600
 """
 
 

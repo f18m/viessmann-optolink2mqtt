@@ -22,9 +22,11 @@ mqtt:
     port: 1883
 registers_poll_list:
   - name: outside_temperature
-    sampling_period_seconds: 60
-    register: 0x0800
-    length: 2
+    register:
+      address: 0x0800
+      length: 2
+    processing:
+      sampling_period_seconds: 60
 """
 
 

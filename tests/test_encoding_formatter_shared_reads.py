@@ -1,6 +1,6 @@
 """
 Tests for the register "encoding" and "formatter" attributes, and for entries sharing
-the same read via "same_read_as" (issue #49).
+the same read via "copy_from" (issue #49).
 """
 
 import os
@@ -26,20 +26,30 @@ DEVICE_IDENTIFICATION = bytearray([0x20, 0xCB, 0x04, 0x60, 0x00, 0x00, 0x01, 0x0
 def make_register(**overrides) -> OptolinkVS2Register:
     reg = {
         "name": "device_identification",
-        "sampling_period_seconds": 60,
-        "register": 0x00F8,
-        "length": 8,
-        "signed": False,
-        "writable": False,
-        "scale_factor": 1.0,
-        "byte_filter": None,
-        "encoding": "little_endian",
-        "formatter": None,
-        "enum": None,
-        "type": "int",
+        "register": {
+            "address": 0x00F8,
+            "length": 8,
+            "signed": False,
+            "writable": False,
+            "scale_factor": 1.0,
+            "encoding": "little_endian",
+            "enum": None,
+            "type": "int",
+        },
+        "processing": {
+            "sampling_period_seconds": 60,
+            "byte_filter": None,
+            "formatter": None,
+        },
         "ha_discovery": None,
     }
-    reg.update(overrides)
+    for key, value in overrides.items():
+        if key in reg:
+            reg[key] = value
+        elif key in reg["processing"]:
+            reg["processing"][key] = value
+        else:
+            reg["register"][key] = value
     return OptolinkVS2Register(reg, "prefix/")
 
 
@@ -178,7 +188,7 @@ def test_formatter_is_not_applied_to_undecodable_values():
 
 
 #
-# configuration: same_read_as, defaults and coherency checks
+# configuration: copy_from, defaults and coherency checks
 #
 
 CONFIG_TEMPLATE = """
@@ -195,32 +205,40 @@ registers_poll_list:
 
 DEVICE_IDENTIFICATION_CONFIG = """
   - name: device_code
-    sampling_period_seconds: 3600
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:1"
-    encoding: big_endian
-    formatter: "{{ '%04X' | format(x) }}"
+    register:
+      address: 0x00F8
+      length: 8
+      encoding: big_endian
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:0:1"
+      formatter: "{{ '%04X' | format(x) }}"
     ha_discovery:
       name: Device code
       platform: sensor
   - name: hardware_index
-    sampling_period_seconds: 3600
-    same_read_as: device_code
-    byte_filter: "b:2:2"
-    formatter: "0x{{ '%02X' | format(x) }}"
+    register:
+      copy_from: device_code
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:2:2"
+      formatter: "0x{{ '%02X' | format(x) }}"
   - name: developer_version
-    sampling_period_seconds: 3600
-    same_read_as: device_code
-    byte_filter: "b:6:7"
-    encoding: big_endian
-    formatter: "0x{{ '%04X' | format(x) }}"
+    register:
+      copy_from: device_code
+      encoding: big_endian
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:6:7"
+      formatter: "0x{{ '%04X' | format(x) }}"
   - name: outside_temperature
-    sampling_period_seconds: 60
-    register: 0x0800
-    length: 2
-    type: float
-    scale_factor: 0.1
+    register:
+      address: 0x0800
+      length: 2
+      type: float
+      scale_factor: 0.1
+    processing:
+      sampling_period_seconds: 60
 """
 
 
@@ -236,20 +254,165 @@ def load_config(tmp_path, registers: str) -> Config:
     return config
 
 
-def test_same_read_as_copies_register_and_length(tmp_path):
+def test_copy_from_copies_the_register_section(tmp_path):
     regs = load_config(tmp_path, DEVICE_IDENTIFICATION_CONFIG).config[
         "registers_poll_list"
     ]
 
-    assert [(r["name"], r["register"], r["length"]) for r in regs] == [
+    assert [
+        (r["name"], r["register"]["address"], r["register"]["length"]) for r in regs
+    ] == [
         ("device_code", 0x00F8, 8),
         ("hardware_index", 0x00F8, 8),
         ("developer_version", 0x00F8, 8),
         ("outside_temperature", 0x0800, 2),
     ]
-    # each entry keeps its own decoding attributes
-    assert regs[1]["encoding"] == "little_endian"
-    assert regs[2]["encoding"] == "big_endian"
+    # the whole "register" section is copied
+    assert regs[1]["register"]["encoding"] == "big_endian"
+    assert regs[2]["register"]["encoding"] == "big_endian"
+
+
+SCALED_SOURCE = """
+  - name: source
+    register:
+      address: 0x0800
+      length: 2
+      type: float
+      scale_factor: 0.1
+      signed: true
+      encoding: big_endian
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:1"
+"""
+
+
+def test_copy_from_copies_every_key_and_the_entry_keys_win(tmp_path):
+    regs = load_config(
+        tmp_path,
+        SCALED_SOURCE + """
+  - name: copy
+    register:
+      copy_from: source
+      signed: false
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
+""",
+    ).config["registers_poll_list"]
+
+    assert regs[1]["register"] == {
+        "copy_from": "source",
+        "address": 0x0800,
+        "length": 2,
+        "type": "float",
+        "scale_factor": 0.1,
+        "signed": False,
+        "encoding": "big_endian",
+        "enum": None,
+        "writable": False,
+    }
+    # the source entry is left untouched
+    assert regs[0]["register"]["signed"] is True
+    assert regs[0]["register"]["copy_from"] is None
+
+
+def test_copy_from_copies_keys_that_must_be_overridden_together(tmp_path):
+    # the copied scale_factor is not allowed with an overridden "type: int"
+    copy = """
+  - name: copy
+    register:
+      copy_from: source
+      type: int
+{extra}
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
+"""
+    config = load_config(tmp_path, SCALED_SOURCE + copy.format(extra=""))
+    with pytest.raises(ValueError, match="scale_factor"):
+        OptolinkVS2Register(config.config["registers_poll_list"][1], "prefix/")
+
+    config = load_config(
+        tmp_path, SCALED_SOURCE + copy.format(extra="      scale_factor: 1")
+    )
+    reg = OptolinkVS2Register(config.config["registers_poll_list"][1], "prefix/")
+    assert reg.get_value_from_rawdata(bytearray([0x01, 0x02])) == 0x02
+
+
+def test_copy_from_does_not_share_the_enum_dictionary(tmp_path):
+    regs = load_config(
+        tmp_path,
+        """
+  - name: source
+    register:
+      address: 0xB000
+      length: 2
+      type: enum
+      enum:
+        0: "Off"
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
+  - name: copy
+    register:
+      copy_from: source
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
+""",
+    ).config["registers_poll_list"]
+
+    assert regs[1]["register"]["enum"] == {0: "Off"}
+    assert regs[1]["register"]["enum"] is not regs[0]["register"]["enum"]
+
+
+WRITABLE_SOURCE = """
+  - name: mode
+    register:
+      address: 0x2000
+      length: 2
+      writable: true
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:1"
+    ha_discovery:
+      name: Mode
+      platform: number
+  - name: mode_high_byte
+    register:
+      copy_from: mode
+{extra}
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
+"""
+
+
+def test_copy_from_copies_writable(tmp_path):
+    regs = load_config(tmp_path, WRITABLE_SOURCE.format(extra="")).config[
+        "registers_poll_list"
+    ]
+    assert regs[1]["register"]["writable"] is True
+    # a writable slice is refused: set "writable: false" to read it
+    with pytest.raises(ValueError, match="writable but its byte_filter 'b:1:1'"):
+        OptolinkVS2Register(regs[1], "prefix/")
+
+    regs = load_config(
+        tmp_path, WRITABLE_SOURCE.format(extra="      writable: false")
+    ).config["registers_poll_list"]
+    assert not OptolinkVS2Register(regs[1], "prefix/").writable
+
+
+def test_writable_register_can_filter_all_of_its_bytes():
+    reg = make_register(length=2, writable=True, byte_filter="b:0:1")
+    assert reg.get_rawdata_from_value("258") == bytearray([0x02, 0x01])
+
+
+@pytest.mark.parametrize("byte_filter", ["b:0:0", "b:1:1", "b:1:7"])
+def test_writable_register_cannot_filter_part_of_its_bytes(byte_filter):
+    with pytest.raises(ValueError, match="writable but its byte_filter"):
+        make_register(writable=True, byte_filter=byte_filter)
 
 
 def test_new_register_keys_have_defaults(tmp_path):
@@ -257,9 +420,9 @@ def test_new_register_keys_have_defaults(tmp_path):
         "registers_poll_list"
     ][3]
 
-    assert reg["encoding"] == "little_endian"
-    assert reg["formatter"] is None
-    assert reg["same_read_as"] is None
+    assert reg["register"]["encoding"] == "little_endian"
+    assert reg["processing"]["formatter"] is None
+    assert reg["register"]["copy_from"] is None
 
 
 def test_formatted_sensor_gets_no_default_state_class(tmp_path):
@@ -277,83 +440,116 @@ def test_formatted_sensor_gets_no_default_state_class(tmp_path):
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
+    register:
+      address: 0x00F8
+    processing:
+      sampling_period_seconds: 60
 """,
-            "has no 'length'",
+            "has no 'register.length'",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
+    register:
+      type: int
+    processing:
+      sampling_period_seconds: 60
 """,
-            "has no 'register' and no 'length'",
+            "has no 'register.address' and no 'register.length'",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    same_read_as: missing
+    processing:
+      sampling_period_seconds: 60
+""",
+            "register: Required field missing",
+        ),
+        (
+            """
+  - name: a
+    register:
+      copy_from: missing
+    processing:
+      sampling_period_seconds: 60
 """,
             "no entry has that name",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:0"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
   - name: b
-    sampling_period_seconds: 60
-    same_read_as: a
-    register: 0x00F8
-    byte_filter: "b:1:1"
+    register:
+      copy_from: a
+      address: 0x00F8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
 """,
-            "also 'register' or 'length'",
+            "also 'register.address' or 'register.length'",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:0"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
   - name: b
-    sampling_period_seconds: 60
-    same_read_as: a
-    byte_filter: "b:1:1"
+    register:
+      copy_from: a
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
   - name: c
-    sampling_period_seconds: 60
-    same_read_as: b
-    byte_filter: "b:2:2"
+    register:
+      copy_from: b
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:2:2"
 """,
             "must name an entry that defines",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    same_read_as: a
+    register:
+      copy_from: a
+    processing:
+      sampling_period_seconds: 60
 """,
             "must name an entry that defines",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:0"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:1:1"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
   - name: b
-    sampling_period_seconds: 60
-    same_read_as: a
-    byte_filter: "b:2:2"
+    register:
+      copy_from: a
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:2:2"
 """,
             "2 entries have that name",
         ),
@@ -361,53 +557,67 @@ def test_formatted_sensor_gets_no_default_state_class(tmp_path):
             # entries sharing a read must share the sampling period
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:0"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
   - name: b
-    sampling_period_seconds: 3600
-    same_read_as: a
-    byte_filter: "b:1:1"
+    register:
+      copy_from: a
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:1:1"
 """,
-            r"same 'sampling_period_seconds' \(found \[60, 3600\]\)",
+            r"same 'processing.sampling_period_seconds' \(found \[60, 3600\]\)",
         ),
         (
-            # same address and length without same_read_as is a shared read too
+            # same address and length without copy_from is a shared read too
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:0"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
   - name: b
-    sampling_period_seconds: 30
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:1:1"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 30
+      byte_filter: "b:1:1"
 """,
-            "same 'sampling_period_seconds'",
+            "same 'processing.sampling_period_seconds'",
         ),
         (
             # the existing rule still applies: duplicates need a byte_filter
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
   - name: b
-    sampling_period_seconds: 60
-    same_read_as: a
+    register:
+      copy_from: a
+    processing:
+      sampling_period_seconds: 60
 """,
-            "every entry for that address has a 'byte_filter'",
+            "every entry for that address has a 'processing.byte_filter'",
         ),
         (
             """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    encoding: middle_endian
+    register:
+      address: 0x00F8
+      length: 8
+      encoding: middle_endian
+    processing:
+      sampling_period_seconds: 60
 """,
             "does not conform to schema",
         ),
@@ -423,15 +633,19 @@ def test_same_address_with_different_lengths_and_periods_is_accepted(tmp_path):
         tmp_path,
         """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:0"
+    register:
+      address: 0x00F8
+      length: 8
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
   - name: b
-    sampling_period_seconds: 30
-    register: 0x00F8
-    length: 2
-    byte_filter: "b:1:1"
+    register:
+      address: 0x00F8
+      length: 2
+    processing:
+      sampling_period_seconds: 30
+      byte_filter: "b:1:1"
 """,
     ).config["registers_poll_list"]
     assert len(regs) == 2
@@ -441,8 +655,8 @@ def test_reference_config_is_valid():
     config = Config()
     config.load(os.path.realpath(THIS_SCRIPT_DIR + "/../optolink2mqtt.yaml"), SCHEMA)
     regs = {r["name"]: r for r in config.config["registers_poll_list"]}
-    assert regs["device_hardware_index"]["register"] == 0x00F8
-    assert regs["device_hardware_index"]["length"] == 8
+    assert regs["device_hardware_index"]["register"]["address"] == 0x00F8
+    assert regs["device_hardware_index"]["register"]["length"] == 8
 
 
 #
@@ -523,15 +737,19 @@ def test_entry_failing_to_format_does_not_block_the_others(monkeypatch, tmp_path
         tmp_path,
         """
   - name: a
-    sampling_period_seconds: 60
-    register: 0x00F8
-    length: 2
-    byte_filter: "b:0:0"
-    formatter: "{{ '%s %s' | format(x) }}"
+    register:
+      address: 0x00F8
+      length: 2
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:0"
+      formatter: "{{ '%s %s' | format(x) }}"
   - name: b
-    sampling_period_seconds: 60
-    same_read_as: a
-    byte_filter: "b:1:1"
+    register:
+      copy_from: a
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
 """,
     )
     app.optolink_interface.sample_register_rawdata.return_value = bytearray([1, 2])
@@ -547,15 +765,20 @@ def test_write_reads_back_the_whole_shared_read(monkeypatch, tmp_path):
         tmp_path,
         """
   - name: mode
-    sampling_period_seconds: 60
-    register: 0x2000
-    length: 2
-    byte_filter: "b:0:1"
-    writable: true
+    register:
+      address: 0x2000
+      length: 2
+      writable: true
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:0:1"
   - name: mode_high_byte
-    sampling_period_seconds: 60
-    same_read_as: mode
-    byte_filter: "b:1:1"
+    register:
+      copy_from: mode
+      writable: false
+    processing:
+      sampling_period_seconds: 60
+      byte_filter: "b:1:1"
 """,
     )
     app.scheduler = Mock()

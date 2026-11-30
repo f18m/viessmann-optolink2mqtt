@@ -106,23 +106,30 @@ mqtt:
 # how they should be published to MQTT
 registers_poll_list:
 
-  - name: external_temperature
-    sampling_period_seconds: 10
+  # each entry has a "name" (which also gives its MQTT topic) and up to 3 sections:
+  #  * "register": what the register of the Viessmann device is, and how its bytes are decoded;
+  #  * "processing": how optolink2mqtt polls the register and transforms the decoded value;
+  #  * "ha_discovery": how the value is presented to HomeAssistant (optional).
 
-    # each register of the Viessmann device has a few key attributes you need to know/discover:
-    # the address, its length (in bytes), its type, its scale factor, whether the number contained is
-    # signed or not, and if the register is writable or read-only.
-    register: 0x0101
-    length: 2
-    # type: how the register bytes are decoded; it can be:
-    #  - int: a little-endian integer (this is the default)
-    #  - float: a little-endian integer multiplied by "scale_factor"; a scale factor is allowed only for this type
-    #  - enum: a little-endian integer mapped to a label through the "enum" dictionary
-    #  - datetime_bcd: the 8-byte Viessmann DateTimeBCD format, published as an ISO 8601 date/time
-    type: float
-    scale_factor: 0.1
-    signed: false
-    writable: false
+  - name: external_temperature
+    register:
+      # each register of the Viessmann device has a few key attributes you need to know/discover:
+      # the address, its length (in bytes), its type, its scale factor, whether the number contained is
+      # signed or not, and if the register is writable or read-only.
+      address: 0x0101
+      length: 2
+      # type: how the register bytes are decoded; it can be:
+      #  - int: a little-endian integer (this is the default)
+      #  - float: a little-endian integer multiplied by "scale_factor"; a scale factor is allowed only for this type
+      #  - enum: a little-endian integer mapped to a label through the "enum" dictionary
+      #  - datetime_bcd: the 8-byte Viessmann DateTimeBCD format, published as an ISO 8601 date/time
+      type: float
+      scale_factor: 0.1
+      signed: false
+      writable: false
+    processing:
+      # how often the register is read from the device and published on MQTT (mandatory)
+      sampling_period_seconds: 10
 
     # the whole "ha_discovery" section is optional and is useful only if you have
     # mqtt.ha_discovery.enabled set to "true" and you use HomeAssistant.
@@ -136,13 +143,15 @@ registers_poll_list:
   # another register example, showing a different measurement unit:
 
   - name: dhw_electric_energy_kwh
-    sampling_period_seconds: 600
-    register: 0x1670
-    length: 4
-    type: float
-    scale_factor: 0.1
-    signed: false
-    writable: false
+    register:
+      address: 0x1670
+      length: 4
+      type: float
+      scale_factor: 0.1
+      signed: false
+      writable: false
+    processing:
+      sampling_period_seconds: 600
     ha_discovery:
       name: "Domestic Hot Water Electric Energy kWh"
       platform: sensor
@@ -153,23 +162,25 @@ registers_poll_list:
   # another register example, showing an enumerated value:
 
   - name: heating_circuit_1_mode
-    sampling_period_seconds: 20
-    register: 0xB000
-    length: 1
-    type: enum
-    signed: false
-    # IMPORTANT: when a register is flagged as "writable: true", optolink2mqtt will
-    # subscribe to the specific MQTT topic '<mqtt.publish_topic_prefix>/<register.name>/set'
-    # and will write to the Viessmann device any value that is received from that topic
-    writable: true
-    enum:
-      0: "Off"
-      1: "DHW only"
-      2: "Heating/Cooling/DHW (time program)"
-      4: "Permanently reduced"
-      5: "Permanently normal"
-      6: "Normal/Off (time program)"
-      7: "Cooling only"
+    register:
+      address: 0xB000
+      length: 1
+      type: enum
+      signed: false
+      # IMPORTANT: when a register is flagged as "writable: true", optolink2mqtt will
+      # subscribe to the specific MQTT topic '<mqtt.publish_topic_prefix>/<name>/set'
+      # and will write to the Viessmann device any value that is received from that topic
+      writable: true
+      enum:
+        0: "Off"
+        1: "DHW only"
+        2: "Heating/Cooling/DHW (time program)"
+        4: "Permanently reduced"
+        5: "Permanently normal"
+        6: "Normal/Off (time program)"
+        7: "Cooling only"
+    processing:
+      sampling_period_seconds: 20
     ha_discovery:
       name: "Heating Circuit 1 Mode"
       # writable registers must use a platform that accepts commands from HomeAssistant:
@@ -180,12 +191,14 @@ registers_poll_list:
   # another register example, showing a writable target temperature:
 
   - name: dhw_temperature_set
-    sampling_period_seconds: 600
-    register: 0x6000
-    length: 2
-    type: float
-    scale_factor: 0.1
-    writable: true
+    register:
+      address: 0x6000
+      length: 2
+      type: float
+      scale_factor: 0.1
+      writable: true
+    processing:
+      sampling_period_seconds: 600
     ha_discovery:
       name: "Domestic Hot Water Set Temperature"
       platform: number
@@ -202,12 +215,14 @@ registers_poll_list:
   # another register example, showing a binary_sensor of type "running":
 
   - name: heating_circuit_pump
-    sampling_period_seconds: 20
-    register: 0x0484
-    length: 1
-    type: int
-    signed: false
-    writable: false
+    register:
+      address: 0x0484
+      length: 1
+      type: int
+      signed: false
+      writable: false
+    processing:
+      sampling_period_seconds: 20
     ha_discovery:
       name: "Secondary Circuit Pump"
       platform: binary_sensor
@@ -216,7 +231,7 @@ registers_poll_list:
       payload_off: "0"
 
 
-  # yet another example, showing the "byte_filter" feature:
+  # yet another example, showing the "processing.byte_filter" feature:
   # this is useful because in some cases the Viessmann register is 3 bytes long,
   # but only 2 bytes are relevant for the actual value; in this case you can
   # use the "byte_filter" to specify which bytes should be considered when
@@ -225,14 +240,16 @@ registers_poll_list:
   # bytes of it, as long as every entry for that address has a "byte_filter".
 
   - name: dhw_temperature_top
-    sampling_period_seconds: 20
-    register: 0x01CD
-    length: 3
-    type: float
-    scale_factor: 0.1
-    byte_filter: "b:0:1"  # of the 3 bytes, consider only the first two bytes; then apply the scale factor
-    signed: true
-    writable: false
+    register:
+      address: 0x01CD
+      length: 3
+      type: float
+      scale_factor: 0.1
+      signed: true
+      writable: false
+    processing:
+      sampling_period_seconds: 20
+      byte_filter: "b:0:1"  # of the 3 bytes, consider only the first two bytes; then apply the scale factor
     ha_discovery:
       name: "Domestic Hot Water Top Temperature"
       platform: sensor
@@ -241,13 +258,17 @@ registers_poll_list:
 
 
   # another example, showing how to split a register into several values, read only once,
-  # with the "same_read_as", "encoding" and "formatter" features.
+  # with the "register.copy_from", "register.encoding" and "processing.formatter" features.
   # The 8-byte device identification block at 0x00F8 contains, in address order, the
   # device code (2 bytes), the hardware index, the software index, the LDA and RDA
   # protocol identifiers (1 byte each) and the developer version code (2 bytes);
   # e.g. "20 CB 04 60 00 00 01 0A" is published as device code "20CB", hardware
   # index "0x04" and developer version code "0x010A".
-  #  * "same_read_as" copies "register" and "length" from the entry with the given name.
+  #  * "copy_from" copies the whole "register" section of the entry with the given name
+  #    (including "type", "encoding", "scale_factor", "enum" and "writable"); every key set
+  #    next to it overrides the copied value, except "address" and "length", which cannot be
+  #    set together with "copy_from". The entry named by "copy_from" cannot use it in turn.
+  #    A writable register cannot have a "byte_filter": a write sets all of its bytes.
   #    All the entries with the same register address and length are read from the device
   #    only once per poll, and decoded for each of them, so they must have the same
   #    "sampling_period_seconds".
@@ -260,12 +281,15 @@ registers_poll_list:
   #    digits. A formatter is allowed only on read-only registers. Default: no formatter.
 
   - name: device_code
-    sampling_period_seconds: 3600
-    register: 0x00F8
-    length: 8
-    byte_filter: "b:0:1"
-    encoding: big_endian
-    formatter: "{{ '%04X' | format(x) }}"
+    register:
+      address: 0x00F8
+      length: 8
+      type: int
+      encoding: big_endian
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:0:1"
+      formatter: "{{ '%04X' | format(x) }}"
     ha_discovery:
       name: "Device Code"
       platform: sensor
@@ -273,10 +297,12 @@ registers_poll_list:
       icon: mdi:identifier
 
   - name: device_hardware_index
-    sampling_period_seconds: 3600
-    same_read_as: device_code
-    byte_filter: "b:2:2"
-    formatter: "0x{{ '%02X' | format(x) }}"
+    register:
+      copy_from: device_code
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:2:2"
+      formatter: "0x{{ '%02X' | format(x) }}"
     ha_discovery:
       name: "Hardware Index"
       platform: sensor
@@ -284,11 +310,12 @@ registers_poll_list:
       icon: mdi:identifier
 
   - name: device_developer_version_code
-    sampling_period_seconds: 3600
-    same_read_as: device_code
-    byte_filter: "b:6:7"
-    encoding: big_endian
-    formatter: "0x{{ '%04X' | format(x) }}"
+    register:
+      copy_from: device_code  # also copies "type: int" and "encoding: big_endian"
+    processing:
+      sampling_period_seconds: 3600
+      byte_filter: "b:6:7"
+      formatter: "0x{{ '%04X' | format(x) }}"
     ha_discovery:
       name: "Developer Version Code"
       platform: sensor
@@ -304,11 +331,13 @@ registers_poll_list:
   # date/time use the "sensor" platform with "device_class: timestamp".
 
   - name: holiday_program_start
-    sampling_period_seconds: 600
-    register: 0x2309
-    length: 8
-    type: datetime_bcd
-    writable: true
+    register:
+      address: 0x2309
+      length: 8
+      type: datetime_bcd
+      writable: true
+    processing:
+      sampling_period_seconds: 600
     ha_discovery:
       name: "Holiday Program Start"
       platform: datetime
