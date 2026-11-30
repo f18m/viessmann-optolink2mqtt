@@ -55,7 +55,7 @@ register_register:
   address: int(required=False)
   length: int(min=1, max=250, required=False) # 250 is the largest data length of a VS2 telegram
   copy_from: str(required=False) # name of another entry whose "register" section is copied; keys set here win
-  type: enum('int', 'float', 'enum', 'datetime_bcd', required=False) # defaults to int
+  type: enum('int', 'float', 'enum', 'datetime_bcd', 'day_to_date', required=False) # defaults to int
   encoding: enum('little_endian', 'big_endian', required=False) # byte order; defaults to little_endian
   signed: bool(required=False) # defaults to false
   scale_factor: num(min=0, required=False) # defaults to 1

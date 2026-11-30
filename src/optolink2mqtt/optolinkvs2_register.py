@@ -20,7 +20,7 @@ limitations under the License.
 
 from __future__ import annotations
 
-from datetime import datetime, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Dict, Any
 
 # import hashlib
@@ -52,11 +52,27 @@ class OptolinkVS2Register:
     #  - float:        integer multiplied by the scale factor
     #  - enum:         integer mapped to a label by the "enum" dictionary
     #  - datetime_bcd: 8-byte Viessmann DateTimeBCD, published as ISO 8601
+    #  - day_to_date:  Viessmann DayToDate, an unsigned 16-bit little-endian count of
+    #                  days since 1970-01-01, published as an ISO 8601 date
     TYPE_INT = "int"
     TYPE_FLOAT = "float"
     TYPE_ENUM = "enum"
     TYPE_DATETIME_BCD = "datetime_bcd"
-    SUPPORTED_TYPES = (TYPE_INT, TYPE_FLOAT, TYPE_ENUM, TYPE_DATETIME_BCD)
+    TYPE_DAY_TO_DATE = "day_to_date"
+    SUPPORTED_TYPES = (
+        TYPE_INT,
+        TYPE_FLOAT,
+        TYPE_ENUM,
+        TYPE_DATETIME_BCD,
+        TYPE_DAY_TO_DATE,
+    )
+
+    # DayToDate: number of bytes, epoch and the day count meaning "not set"
+    DAY_TO_DATE_LENGTH = 2
+    DAY_TO_DATE_EPOCH = date(1970, 1, 1)
+    DAY_TO_DATE_UNSET = 0
+    # payload published on MQTT for a date that is not set; HomeAssistant shows it as "unknown"
+    UNSET_PAYLOAD = datetime_bcd.UNSET_PAYLOAD
 
     # supported values for the "encoding" register attribute, i.e. the byte order of
     # int/float/enum registers, mapped to the int.from_bytes()/int.to_bytes() byteorder
@@ -112,6 +128,9 @@ class OptolinkVS2Register:
         # byte_filter is either None or a string in the format "b:<start>:<end>" (inclusive)
         self.byte_filter = processing["byte_filter"]
         self._byte_filter_slice = self._parse_byte_filter(self.byte_filter)
+        # the bytes that hold the value: those selected by the byte filter, or all of them
+        self._value_slice = self._byte_filter_slice or slice(0, self.length)
+        self.value_length = self._value_slice.stop - self._value_slice.start
         self.device_timezone = device_timezone
         self.check_type_validity()
         self._byteorder = OptolinkVS2Register.SUPPORTED_ENCODINGS[self.encoding]
@@ -132,6 +151,10 @@ class OptolinkVS2Register:
             cls.TYPE_DATETIME_BCD: (
                 self._get_datetime_bcd_from_rawdata,
                 self._get_rawdata_from_datetime_bcd,
+            ),
+            cls.TYPE_DAY_TO_DATE: (
+                self._get_day_to_date_from_rawdata,
+                self._get_rawdata_from_day_to_date,
             ),
         }
         self._value_from_rawdata, self._rawdata_from_value = codecs[self.type]
@@ -212,18 +235,6 @@ class OptolinkVS2Register:
                 f"Register '{self.name}' has type '{cls.TYPE_ENUM}' but no 'enum' dictionary"
             )
 
-        if self.writable and self._byte_filter_slice not in (
-            None,
-            slice(0, self.length),
-        ):
-            # a write encodes the value over the whole register length, so it would
-            # overwrite the bytes outside the filter
-            raise ValueError(
-                f"Register '{self.name}' is writable but its byte_filter '{self.byte_filter}' "
-                "selects only part of the register; a writable register must decode all of "
-                "its bytes"
-            )
-
         if self.scale_factor != 1.0 and self.type != cls.TYPE_FLOAT:
             raise ValueError(
                 f"Register '{self.name}' has scale_factor {self.scale_factor:g} but type '{self.type}'; "
@@ -244,6 +255,19 @@ class OptolinkVS2Register:
                 raise ValueError(
                     f"Register '{self.name}' has type '{cls.TYPE_DATETIME_BCD}', "
                     "which cannot be combined with 'signed', 'byte_filter' or 'encoding'"
+                )
+
+        if self.type == cls.TYPE_DAY_TO_DATE:
+            if self.value_length != cls.DAY_TO_DATE_LENGTH:
+                raise ValueError(
+                    f"Register '{self.name}' has type '{cls.TYPE_DAY_TO_DATE}' but decodes "
+                    f"{self.value_length} bytes; expected {cls.DAY_TO_DATE_LENGTH} (set 'length: "
+                    f"{cls.DAY_TO_DATE_LENGTH}', or a 2-byte 'byte_filter' on a longer register)"
+                )
+            if self.signed or self.encoding != cls.ENCODING_LITTLE_ENDIAN:
+                raise ValueError(
+                    f"Register '{self.name}' has type '{cls.TYPE_DAY_TO_DATE}', "
+                    "which cannot be combined with 'signed' or 'encoding'"
                 )
 
     def _compile_formatter(self, formatter: str | None):
@@ -315,7 +339,7 @@ class OptolinkVS2Register:
         Returns the value of the register from the given raw data.
         NOTE: This function was named "bytesval" in original optolink-splitter codebase.
 
-        This function will return a string for "enum" and "datetime_bcd" registers,
+        This function will return a string for "enum", "datetime_bcd" and "day_to_date" registers,
         an integer for "int" registers and a float for "float" registers.
         If a "formatter" is configured, the decoded value is passed through it and
         the rendered string is returned instead.
@@ -325,11 +349,43 @@ class OptolinkVS2Register:
 
     def get_rawdata_from_value(self, str_value: str) -> bytearray | None:
         """
-        Converts a generic string into raw data (bytearray) suitable to be written
-        into the register of the Viessmann device.
+        Converts a generic string into the raw data (bytearray) of the value, i.e. the
+        bytes selected by the byte filter, or the whole register if there is none.
+        Use merge_value_into_rawdata() to obtain the bytes to write into the device.
         Returns None in case of conversion error.
         """
         return self._rawdata_from_value(str_value)
+
+    def writes_part_of_register(self) -> bool:
+        """
+        Returns True if the value occupies only part of the register (because of a byte
+        filter), so a write must first read the register to preserve the other bytes.
+        """
+        return self.value_length != self.length
+
+    def merge_value_into_rawdata(
+        self, value_rawdata: bytearray, current_rawdata: bytearray | None = None
+    ) -> bytearray | None:
+        """
+        Returns the raw data of the whole register to write into the device: the value
+        raw data (as returned by get_rawdata_from_value()) placed at the bytes selected
+        by the byte filter, the other bytes being taken from current_rawdata, i.e. the
+        register as just read from the device.
+        current_rawdata is needed only if writes_part_of_register() is True.
+        Returns None if current_rawdata is missing or does not have the register length.
+        """
+        if not self.writes_part_of_register():
+            return bytearray(value_rawdata)
+        if current_rawdata is None or len(current_rawdata) != self.length:
+            logging.error(
+                f"Cannot write register '{self.name}': the bytes outside its byte_filter "
+                f"'{self.byte_filter}' must be read first, but the read returned "
+                f"{'nothing' if current_rawdata is None else bytes(current_rawdata).hex()}"
+            )
+            return None
+        merged = bytearray(current_rawdata)
+        merged[self._value_slice] = value_rawdata
+        return merged
 
     #
     # Decoders: one per register type, selected in __init__
@@ -340,18 +396,17 @@ class OptolinkVS2Register:
         Decodes the register (or the bytes selected by its byte filter) as an integer,
         in the byte order given by its encoding.
         """
-        if self._byte_filter_slice is not None:
-            rawdata = rawdata[self._byte_filter_slice]
+        rawdata = rawdata[self._value_slice]
 
         val = int.from_bytes(rawdata, byteorder=self._byteorder, signed=self.signed)
 
         if not self.signed:
             maxpossible_value = int.from_bytes(
-                [0xFF] * self.length, byteorder="little", signed=False
+                [0xFF] * self.value_length, byteorder="little", signed=False
             )
             if val > maxpossible_value * 0.9:
                 logging.warning(
-                    f"Register '{self.name}' read value {rawdata.hex()} is suspiciously close to the max possible value {maxpossible_value} for a {self.length}-long register, which might indicate a SIGNED value was read in a register declared as UNSIGNED. Did you forget to declare this register as SIGNED?"
+                    f"Register '{self.name}' read value {rawdata.hex()} is suspiciously close to the max possible value {maxpossible_value} for a {self.value_length}-long value, which might indicate a SIGNED value was read in a register declared as UNSIGNED. Did you forget to declare this register as SIGNED?"
                 )
         return val
 
@@ -366,9 +421,12 @@ class OptolinkVS2Register:
 
     def _get_enum_from_rawdata(self, rawdata: bytearray) -> str:
         """
-        Decodes the register as an integer and maps it to its label in the enum dictionary.
+        Decodes the register (or the bytes selected by its byte filter) as an integer
+        and maps it to its label in the enum dictionary.
         """
-        val = int.from_bytes(rawdata, byteorder=self._byteorder, signed=self.signed)
+        val = int.from_bytes(
+            rawdata[self._value_slice], byteorder=self._byteorder, signed=self.signed
+        )
         return self.enum_dict.get(val, f"Unknown ({val})")
 
     def _get_datetime_bcd_from_rawdata(self, rawdata: bytearray) -> str | None:
@@ -392,6 +450,19 @@ class OptolinkVS2Register:
         else:
             aware = naive.astimezone()  # interpret as host local time
         return aware.isoformat()
+
+    def _get_day_to_date_from_rawdata(self, rawdata: bytearray) -> str:
+        """
+        Decodes a DayToDate value (the 2 bytes selected by the byte filter, or the whole
+        register) into an ISO 8601 date, e.g. "2027-01-14".
+        Returns "None" for day 0 (1970-01-01), which Viessmann uses for "not set".
+        """
+        days = int.from_bytes(rawdata[self._value_slice], byteorder="little")
+        if days == OptolinkVS2Register.DAY_TO_DATE_UNSET:
+            return OptolinkVS2Register.UNSET_PAYLOAD
+        return (
+            OptolinkVS2Register.DAY_TO_DATE_EPOCH + timedelta(days=days)
+        ).isoformat()
 
     #
     # Encoders: one per register type, selected in __init__.
@@ -461,6 +532,34 @@ class OptolinkVS2Register:
             dt = dt.astimezone(self.device_timezone).replace(tzinfo=None)
         return datetime_bcd.encode(dt.replace(microsecond=0))
 
+    def _get_rawdata_from_day_to_date(self, str_value: str) -> bytearray | None:
+        """
+        Converts an ISO 8601 date, e.g. "2027-01-14" as sent by the HomeAssistant "date"
+        platform, into DayToDate raw data.
+        An empty payload or "None" clears the date (day 0, i.e. 1970-01-01).
+        """
+        cls = OptolinkVS2Register
+        s = str_value.strip()
+        if s == "" or s.lower() == cls.UNSET_PAYLOAD.lower():
+            days = cls.DAY_TO_DATE_UNSET
+        else:
+            try:
+                days = (date.fromisoformat(s) - cls.DAY_TO_DATE_EPOCH).days
+            except ValueError:
+                logging.error(
+                    f"Invalid value '{str_value}' for register '{self.name}': not an ISO 8601 date (YYYY-MM-DD)"
+                )
+                return None
+        max_days = (1 << (8 * cls.DAY_TO_DATE_LENGTH)) - 1
+        if not 0 <= days <= max_days:
+            last = cls.DAY_TO_DATE_EPOCH + timedelta(days=max_days)
+            logging.error(
+                f"Invalid value '{str_value}' for register '{self.name}': a DayToDate "
+                f"must be between {cls.DAY_TO_DATE_EPOCH.isoformat()} and {last.isoformat()}"
+            )
+            return None
+        return bytearray(days.to_bytes(cls.DAY_TO_DATE_LENGTH, byteorder="little"))
+
     def _log_invalid_number(self, str_value: str) -> None:
         logging.error(
             f"Invalid value '{str_value}' for register '{self.name}': not a valid finite number"
@@ -470,15 +569,18 @@ class OptolinkVS2Register:
     def _int_to_rawdata(self, val: int, str_value: str) -> bytearray | None:
         """
         Returns the bytes of the given integer, in the byte order given by the register
-        encoding, or None if it does not fit the register length and signedness.
+        encoding, or None if it does not fit the value length (the bytes selected by the
+        byte filter, or the whole register) and signedness.
         """
         try:
             return bytearray(
-                val.to_bytes(self.length, byteorder=self._byteorder, signed=self.signed)
+                val.to_bytes(
+                    self.value_length, byteorder=self._byteorder, signed=self.signed
+                )
             )
         except OverflowError:
             logging.error(
-                f"Value '{str_value}' for register '{self.name}' cannot be represented in {self.length} "
+                f"Value '{str_value}' for register '{self.name}' cannot be represented in {self.value_length} "
                 f"{'signed' if self.signed else 'unsigned'} bytes."
             )
             return None
@@ -550,7 +652,7 @@ class OptolinkVS2Register:
                 f"Register '{self.name}' has invalid HA discovery 'platform' property."
             )
 
-        HA_PLATFORMS_WRITABLE = ["switch", "select", "number", "datetime"]
+        HA_PLATFORMS_WRITABLE = ["switch", "select", "number", "datetime", "date"]
 
         if self.writable and self.ha_discovery["platform"] not in HA_PLATFORMS_WRITABLE:
             raise ValueError(
@@ -569,6 +671,16 @@ class OptolinkVS2Register:
             raise ValueError(
                 f"Register '{self.name}' uses HA discovery 'platform' property 'datetime', "
                 f"which requires 'type: {OptolinkVS2Register.TYPE_DATETIME_BCD}' (found '{self.type}')."
+            )
+
+        # the "date" platform publishes ISO 8601 dates, which only day_to_date registers produce
+        if (
+            self.ha_discovery["platform"] == "date"
+            and self.type != OptolinkVS2Register.TYPE_DAY_TO_DATE
+        ):
+            raise ValueError(
+                f"Register '{self.name}' uses HA discovery 'platform' property 'date', "
+                f"which requires 'type: {OptolinkVS2Register.TYPE_DAY_TO_DATE}' (found '{self.type}')."
             )
 
     def get_ha_unique_id(self, device_name: str) -> str:
