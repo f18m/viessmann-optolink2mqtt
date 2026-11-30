@@ -19,19 +19,23 @@ This project connects a [Viessmann](https://en.wikipedia.org/wiki/Viessmann) dev
 > [!IMPORTANT]
 > Upgrading from version 1.x.x ? Use the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/) for easy migration to 2.x.x
 
+<a id="table-of-contents"></a>
+
 ## Table of contents
 
-- [What is Optolink?](#-what-is-optolink)
-- [Architecture](#-architecture)
-- [Hardware requirements](#-hardware-requirements)
-- [Features](#-features)
-- [Installation](#-installation)
-- [Configuration](#-configuration)
-- [Serial port naming](#-serial-port-naming)
-- [Home Assistant integration](#-home-assistant-integration)
+- [What is Optolink?](#what-is-optolink)
+- [Architecture](#architecture)
+- [Hardware requirements](#hardware-requirements)
+- [Features](#features)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Serial port naming](#serial-port-naming)
+- [Home Assistant integration](#home-assistant-integration)
 - [Labelling the hardware](#labelling-the-hardware)
-- [Roadmap](#-roadmap)
-- [Related projects](#-related-projects)
+- [Roadmap](#roadmap)
+- [Related projects](#related-projects)
+
+<a id="what-is-optolink"></a>
 
 ## 🧩 What is Optolink?
 
@@ -41,9 +45,13 @@ This interface is normally located in the Vitotronic panel and is officially int
 
 This project lets you connect to that interface and publish the data to a local MQTT broker, keeping the information on your own network instead of routing it through a vendor cloud.
 
+<a id="architecture"></a>
+
 ## 🏗️ Architecture
 
 <img title="Setup" alt="Architecture" src="docs/architecture.png">
+
+<a id="hardware-requirements"></a>
 
 ## 🛠️ Hardware requirements
 
@@ -51,6 +59,8 @@ This project lets you connect to that interface and publish the data to a local 
 - An Optolink-to-USB cable. You can either:
   - buy the original Viessmann cable from a specialist vendor such as [Loebbe Shop](https://www.loebbeshop.de/), or
   - build a compatible cable yourself; more details are available from projects such as [MyVitotronicLogger](https://github.com/Ixtalo/MyVitotronicLogger) and the [Optolink Splitter project](https://github.com/philippoo66/optolink-splitter).
+
+<a id="features"></a>
 
 ## ✨ Features
 
@@ -66,9 +76,13 @@ Current limitation:
 
 - compatibility with VitoConnect is not implemented; if you need that approach, check out [Optolink Splitter](https://github.com/philippoo66/optolink-splitter) or [Optolink Bridge](https://github.com/kristian/optolink-bridge/).
 
+<a id="installation"></a>
+
 ## 🚀 Installation
 
 This project supports two main setup paths: PyPI and Docker. Both are intended for Linux systems with the USB cable connected to the Optolink interface.
+
+<a id="pypi-package"></a>
 
 ### PyPI package
 
@@ -79,6 +93,8 @@ pip install viessmann-optolink2mqtt
 
 optolink2mqtt --help
 ```
+
+<a id="python-compatibility"></a>
 
 #### Python compatibility
 
@@ -97,6 +113,8 @@ pip install viessmann-optolink2mqtt
 ```
 
 The Docker image ships its own Python, so it doesn't depend on the Python version of the host.
+
+<a id="docker"></a>
 
 ### Docker
 
@@ -136,13 +154,19 @@ The broker username is configured in `mqtt.broker.username` in the YAML file. `M
 
 To connect over TLS, set `mqtt.broker.tls: true` (the default when `mqtt.broker.port` is 8883). The broker certificate is always verified, against the system CA store or the CA bundle in `mqtt.broker.ca_certs`; `mqtt.broker.certfile` and `mqtt.broker.keyfile` provide an optional client certificate. Without TLS, credentials are sent in plaintext.
 
+<a id="docker-compose"></a>
+
 ### Docker Compose
 
 If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file and adapt the serial port name to your system, for example replacing `/dev/ttyUSB0` with the actual port provided by your device.
 
+<a id="configuration"></a>
+
 ## ⚙️ Configuration
 
 This software accepts declarative configuration in YAML format. Use [optolink2mqtt.yaml](./optolink2mqtt.yaml) as the reference for the supported syntax and configuration structure.
+
+<a id="register-entries"></a>
 
 ### Register entries
 
@@ -174,6 +198,8 @@ Example:
       unit_of_measurement: "°C"
 ```
 
+<a id="register-types"></a>
+
 ### Register types
 
 The `register.type` attribute of each entry says how its bytes are decoded:
@@ -190,9 +216,13 @@ A `scale_factor` other than 1 requires `type: float`, and an `enum` dictionary r
 A `datetime_bcd` register is published as an ISO 8601 date/time, or as `None` when the date/time is not set on the device (Viessmann stores 1970-01-01 for that). The device clock has no timezone: set `optolink.timezone` to its IANA timezone, e.g. `Europe/Berlin`, otherwise the timezone of the host is used. Writing an ISO 8601 date/time sets the register, converting it to the device timezone if it carries a timezone; writing `None` clears it.
 In Home Assistant, use the `datetime` platform for a writable register (Home Assistant 2026.5 or later), or the `sensor` platform with `device_class: timestamp` for a read-only one.
 
+<a id="byte-order"></a>
+
 ### Byte order
 
 The `register.encoding` attribute sets the byte order of `int`, `float` and `enum` registers: `little_endian` (the default) or `big_endian`. With `big_endian` the bytes are kept in address order, the first one being the most significant.
+
+<a id="formatting"></a>
 
 ### Formatting
 
@@ -205,6 +235,8 @@ The `processing.formatter` attribute is a [Jinja2 template](https://jinja.pallet
 | `"{{ '%.1f' \| format(x) }}"` | `float` | `21.461` | `21.5` |
 
 Formatters run in a Jinja2 sandbox and are checked at startup; a formatter failing on a value at runtime logs an error and skips publishing that value. A sensor with a formatter gets no default `state_class`, since its value may not be a number.
+
+<a id="split-registers"></a>
 
 ### Split registers
 
@@ -234,12 +266,16 @@ All entries with the same register address and length are read from the device o
       formatter: "0x{{ '%02X' | format(x) }}" # publishes "0x04"
 ```
 
+<a id="configuration-version"></a>
+
 ### Configuration version
 
 The top-level `config_version` key says which version of the configuration format a file is written for. Each optolink2mqtt release accepts exactly one version and refuses to start (exit code 2) with any other, explaining why. Files without `config_version` are version 1. The version matches the major version of optolink2mqtt: 1.x releases use version 1, 2.x releases version 2. Version 2 moved the keys of each register entry into the `register` and `processing` sections, renaming `register` to `address`, and requires a `type` for scaled and enumerated registers.
 
 When a release bumps the version, convert your file with the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/): paste the current file and copy the converted one, with the changes highlighted. It runs entirely in your browser.
 
+
+<a id="how-to-discover-register-addresseslengthencoding"></a>
 
 ## How to discover register addresses/length/encoding
 
@@ -249,6 +285,8 @@ Feedback is welcome.
 
 As you will read on the wiki, exploring the registers of your Viessmann device is much simpler using the `read-register` helper provided by viessmann-optolink2mqtt. So checkout next section.
 
+
+<a id="reading-a-single-register-with-read-register"></a>
 
 ## Reading a single register with `read-register`
 
@@ -296,6 +334,8 @@ docker run --rm --device=/dev/ttyUSB0 \
 `read-register` exits with code 0 if the read succeeded. It exits with 2 if the configuration file cannot be loaded, 4 if the register arguments are invalid, 5 if the serial port is busy, 6 if the Optolink connection cannot be set up, and 7 if the read failed.
 
 
+<a id="serial-port-naming"></a>
+
 ## 🔌 Serial port naming
 
 A common issue on some Linux platforms is that a USB serial adapter may be re-enumerated by the kernel after a bus reset, causing the device name to change from `/dev/ttyUSB0` to `/dev/ttyUSB1` or similar. In that case, a config file that references the old device path will stop working.
@@ -326,6 +366,8 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="o
 
 4. Use `/dev/optolinkUSB` in [optolink2mqtt.yaml](./optolink2mqtt.yaml) and pass `--device=/dev/optolinkUSB` in Docker commands when needed.
 
+<a id="home-assistant-integration"></a>
+
 ## 🏠 Home Assistant integration
 
 This project makes it easy to expose Viessmann entities to Home Assistant through MQTT discovery.
@@ -338,6 +380,8 @@ This makes it possible to build a Home Assistant dashboard that reflects the sta
 
 <img title="HA dashboard" alt="HA dashboard" src="docs/home_assistant_dashboard2.png">
 
+<a id="labelling-the-hardware"></a>
+
 ## Labelling the hardware
 
 Your Viessmann device and the SBC used to monitor it may stay in service for many years. To make future maintenance easier, it's a good idea to document what is running where.
@@ -348,6 +392,8 @@ Here's a QR code generated for that purpose:
 
 <img title="QRCode" alt="QRCode" src="docs/qr-code.png">
 
+<a id="roadmap"></a>
+
 ## 🗺️ Roadmap
 
 Planned work includes:
@@ -355,6 +401,8 @@ Planned work includes:
 - Prometheus support for health statistics such as Optolink errors and network issues
 
 If you are looking for a specific feature, open an [issue](https://github.com/f18m/viessmann-optolink2mqtt/issues).
+
+<a id="related-projects"></a>
 
 ## 🔗 Related projects
 
