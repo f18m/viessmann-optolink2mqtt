@@ -25,6 +25,7 @@ import os
 import sys
 import termios
 import time
+from datetime import date, timedelta
 from typing import List, Tuple
 
 import serial
@@ -234,6 +235,18 @@ def _interpretations(data: bytes) -> List[Tuple[str, str]]:
             )
         except ValueError:
             pass  # not a DateTimeBCD value
+    if len(data) in (2, 4):
+        # DayToDate values come alone or in pairs, e.g. the start and end of a holiday program
+        dates = []
+        for start in range(0, len(data), 2):
+            days = int.from_bytes(data[start : start + 2], byteorder="little")
+            text = (
+                "not set"
+                if days == 0
+                else (date(1970, 1, 1) + timedelta(days=days)).isoformat()
+            )
+            dates.append(text if len(data) == 2 else f"b:{start}:{start + 1} = {text}")
+        rows.append(("DayToDate", ", ".join(dates)))
     return rows
 
 

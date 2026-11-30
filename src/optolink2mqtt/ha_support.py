@@ -25,6 +25,8 @@ HA_SUPPORTED_PLATFORMS = [
     "number",
     # see https://www.home-assistant.io/integrations/datetime.mqtt/ (HomeAssistant 2026.5+)
     "datetime",
+    # see https://www.home-assistant.io/integrations/date.mqtt/ (HomeAssistant 2026.5+)
+    "date",
 ]
 HA_SUPPORTED_DEVICE_CLASSES = {
     # see https://www.home-assistant.io/integrations/binary_sensor/#device-class
@@ -119,6 +121,8 @@ HA_SUPPORTED_DEVICE_CLASSES = {
     "select": [],
     # datetime platform has NO device classes:
     "datetime": [],
+    # date platform has NO device classes:
+    "date": [],
     # see https://www.home-assistant.io/integrations/switch/#device-class
     "switch": [
         "outlet",

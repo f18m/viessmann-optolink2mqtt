@@ -221,11 +221,40 @@ The `register.type` attribute of each entry says how its bytes are decoded:
 | `float` | little-endian integer multiplied by `scale_factor` | number, e.g. `21.5` |
 | `enum` | little-endian integer mapped to a label by the `enum` dictionary | label, e.g. `DHW only` |
 | `datetime_bcd` | the 8-byte Viessmann DateTimeBCD format | ISO 8601 date/time, e.g. `2026-12-24T00:00:00+01:00` |
+| `day_to_date` | the 2-byte Viessmann DayToDate format: little-endian count of days since 1970-01-01 | ISO 8601 date, e.g. `2027-01-14` |
 
 A `scale_factor` other than 1 requires `type: float`, and an `enum` dictionary requires `type: enum`.
 
 A `datetime_bcd` register is published as an ISO 8601 date/time, or as `None` when the date/time is not set on the device (Viessmann stores 1970-01-01 for that). The device clock has no timezone: set `optolink.timezone` to its IANA timezone, e.g. `Europe/Berlin`, otherwise the timezone of the host is used. Writing an ISO 8601 date/time sets the register, converting it to the device timezone if it carries a timezone; writing `None` clears it.
 In Home Assistant, use the `datetime` platform for a writable register (Home Assistant 2026.5 or later), or the `sensor` platform with `device_class: timestamp` for a read-only one.
+
+A `day_to_date` value is 2 bytes long: either the whole register (`length: 2`) or the 2 bytes selected by a `byte_filter` of a longer register. It is published as an ISO 8601 date, or as `None` for day 0 (1970-01-01), which Viessmann uses for "not set". Writing a date between 1970-01-01 and 2149-06-06 sets it; writing `None` clears it.
+In Home Assistant, use the `date` platform for a writable register (Home Assistant 2026.5 or later), or the `sensor` platform with `device_class: date` for a read-only one.
+For example, the holiday program of heating circuit 1 of a CU401B_S control unit stores its start and end dates in the 4 bytes at `0xB100`; the bytes `60 51 63 51` are published as start `2027-01-14` and end `2027-01-17`:
+
+```yaml
+  - name: holiday_hk1_start
+    register:
+      address: 0xB100
+      length: 4
+      type: day_to_date
+      writable: true
+    processing:
+      sampling_period_seconds: 600
+      byte_filter: "b:0:1"
+    ha_discovery:
+      name: "Holiday Start"
+      platform: date
+  - name: holiday_hk1_end
+    register:
+      copy_from: holiday_hk1_start
+    processing:
+      sampling_period_seconds: 600
+      byte_filter: "b:2:3"
+    ha_discovery:
+      name: "Holiday End"
+      platform: date
+```
 
 <a id="byte-order"></a>
 
@@ -253,7 +282,7 @@ Formatters run in a Jinja2 sandbox and are checked at startup; a formatter faili
 
 Some registers pack several values, e.g. the 8-byte device identification block at `0x00F8`. Two optional attributes help to publish each value on its own:
 
-- `processing.byte_filter` decodes only the bytes `b:<start>:<end>` (both inclusive, zero-based) of an `int` or `float` register. By default all bytes are decoded. A writable register cannot have a `byte_filter`, since a write sets all of its bytes.
+- `processing.byte_filter` decodes only the bytes `b:<start>:<end>` (both inclusive, zero-based) of an `int`, `float`, `enum` or `day_to_date` register. By default all bytes are decoded. Writing a register with a `byte_filter` reads the register first and changes only the filtered bytes, so the other values it holds are kept.
 - `register.copy_from` names another entry whose whole `register` section is copied; the keys set next to `copy_from` override the copied ones.
 
 All entries with the same register address and length are read from the device only once per poll and decoded for each of them, so they must have the same `processing.sampling_period_seconds`. For example, with the bytes `20 CB 04 60 00 00 01 0A`:

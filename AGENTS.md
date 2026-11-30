@@ -128,12 +128,17 @@ MQTT broker ───────────────────> MqttClien
   - `enum`: the integer mapped to a label by the `enum` dictionary (and back, for writes);
   - `datetime_bcd`: 8 BCD bytes `CC YY MM DD WW hh mm ss` (weekday 0=Monday) in device local time,
     published as ISO 8601 with the UTC offset of `optolink.timezone` (host timezone by default), or
-    `None` for the "not set" value 1970-01-01.
+    `None` for the "not set" value 1970-01-01;
+  - `day_to_date`: 2 bytes (the register, or a 2-byte `byte_filter`), an unsigned little-endian count
+    of days since 1970-01-01, published as an ISO 8601 date, or `None` for the "not set" day 0.
 
-  `byte_filter` (`"b:<start>:<end>"`, both inclusive) decodes a slice of an `int` or `float` register.
+  `byte_filter` (`"b:<start>:<end>"`, both inclusive) decodes a slice of an `int`, `float`, `enum` or
+  `day_to_date` register. A write to a register with a partial `byte_filter` is a read-modify-write
+  (`writes_part_of_register()`, `merge_value_into_rawdata()`): the app reads the register, replaces
+  the filtered bytes and writes it back, on the main thread, so the other values it holds are kept.
   `formatter` is a Jinja2 template, rendered in a `SandboxedEnvironment` with the decoded value as `x`,
   whose output is published instead of the value; it is compiled at startup and refused on writable
-  registers, like `byte_filter` (a write would overwrite the bytes outside the filter).
+  registers (a formatted state would not round-trip through a write).
   `register.copy_from: <name>` copies the whole `register` section of another entry, except the keys
   set next to it (resolved in `Config._resolve_copy_from()`, before the defaults are filled in);
   entries of a read group must share `sampling_period_seconds`.

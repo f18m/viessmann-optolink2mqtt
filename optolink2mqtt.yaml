@@ -123,6 +123,8 @@ registers_poll_list:
       #  - float: a little-endian integer multiplied by "scale_factor"; a scale factor is allowed only for this type
       #  - enum: a little-endian integer mapped to a label through the "enum" dictionary
       #  - datetime_bcd: the 8-byte Viessmann DateTimeBCD format, published as an ISO 8601 date/time
+      #  - day_to_date: the 2-byte Viessmann DayToDate format (little-endian count of days since
+      #    1970-01-01), published as an ISO 8601 date, e.g. "2027-01-14"
       type: float
       scale_factor: 0.1
       signed: false
@@ -268,7 +270,8 @@ registers_poll_list:
   #    (including "type", "encoding", "scale_factor", "enum" and "writable"); every key set
   #    next to it overrides the copied value, except "address" and "length", which cannot be
   #    set together with "copy_from". The entry named by "copy_from" cannot use it in turn.
-  #    A writable register cannot have a "byte_filter": a write sets all of its bytes.
+  #    A writable register can have a "byte_filter": a write reads the register first and
+  #    changes only the filtered bytes, keeping the other values it holds.
   #    All the entries with the same register address and length are read from the device
   #    only once per poll, and decoded for each of them, so they must have the same
   #    "sampling_period_seconds".
@@ -341,6 +344,43 @@ registers_poll_list:
     ha_discovery:
       name: "Holiday Program Start"
       platform: datetime
+      entity_category: config
+
+
+  # another example, showing writable dates (type "day_to_date") sharing one register:
+  # the holiday program of heating circuit 1 of a CU401B_S control unit stores its start date
+  # in bytes 0-1 and its end date in bytes 2-3 of register 0xB100, e.g. "60 51 63 51" is
+  # published as start "2027-01-14" and end "2027-01-17".
+  # A "day_to_date" value is 2 bytes long: the whole register, or a 2-byte "byte_filter".
+  # It is published as an ISO 8601 date, or "None" for day 0 (1970-01-01, "not set").
+  # Writing a date sets it (only its 2 bytes are changed: the register is read first);
+  # writing "None" clears it.
+  # The HomeAssistant "date" platform requires HomeAssistant 2026.5 or later; for a read-only
+  # date use the "sensor" platform with "device_class: date".
+
+  - name: holiday_hk1_start
+    register:
+      address: 0xB100
+      length: 4
+      type: day_to_date
+      writable: true
+    processing:
+      sampling_period_seconds: 600
+      byte_filter: "b:0:1"
+    ha_discovery:
+      name: "Holiday Start"
+      platform: date
+      entity_category: config
+
+  - name: holiday_hk1_end
+    register:
+      copy_from: holiday_hk1_start
+    processing:
+      sampling_period_seconds: 600
+      byte_filter: "b:2:3"
+    ha_discovery:
+      name: "Holiday End"
+      platform: date
       entity_category: config
 
 

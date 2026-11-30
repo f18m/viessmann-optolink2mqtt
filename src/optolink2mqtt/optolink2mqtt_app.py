@@ -396,6 +396,15 @@ class Optolink2MqttApp:
         if raw_data is not None and not reg.is_within_write_bounds(raw_data):
             raw_data = None
 
+        # a value occupying only part of the register (byte_filter) is written with a
+        # read-modify-write, to preserve the other bytes; both run on this thread, so no
+        # other write can happen in between
+        if raw_data is not None:
+            current_data = None
+            if reg.writes_part_of_register():
+                current_data = self.optolink_interface.sample_register_rawdata(reg)
+            raw_data = reg.merge_value_into_rawdata(raw_data, current_data)
+
         # perform the write operation
         if raw_data is not None:
             if self.optolink_interface.write_register(reg, raw_data):

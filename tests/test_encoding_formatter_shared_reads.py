@@ -394,9 +394,8 @@ def test_copy_from_copies_writable(tmp_path):
         "registers_poll_list"
     ]
     assert regs[1]["register"]["writable"] is True
-    # a writable slice is refused: set "writable: false" to read it
-    with pytest.raises(ValueError, match="writable but its byte_filter 'b:1:1'"):
-        OptolinkVS2Register(regs[1], "prefix/")
+    # a writable slice is written with a read-modify-write
+    assert OptolinkVS2Register(regs[1], "prefix/").writes_part_of_register()
 
     regs = load_config(
         tmp_path, WRITABLE_SOURCE.format(extra="      writable: false")
@@ -406,13 +405,59 @@ def test_copy_from_copies_writable(tmp_path):
 
 def test_writable_register_can_filter_all_of_its_bytes():
     reg = make_register(length=2, writable=True, byte_filter="b:0:1")
+    assert not reg.writes_part_of_register()
     assert reg.get_rawdata_from_value("258") == bytearray([0x02, 0x01])
+    assert reg.merge_value_into_rawdata(bytearray([0x02, 0x01])) == bytearray(
+        [0x02, 0x01]
+    )
 
 
-@pytest.mark.parametrize("byte_filter", ["b:0:0", "b:1:1", "b:1:7"])
-def test_writable_register_cannot_filter_part_of_its_bytes(byte_filter):
-    with pytest.raises(ValueError, match="writable but its byte_filter"):
-        make_register(writable=True, byte_filter=byte_filter)
+@pytest.mark.parametrize(
+    "byte_filter, payload, expected",
+    [
+        ("b:0:0", "255", "ffcb04600000010a"),
+        ("b:1:1", "1", "200104600000010a"),
+        ("b:6:7", "513", "20cb046000000201"),
+    ],
+)
+def test_writable_register_with_partial_byte_filter_keeps_the_other_bytes(
+    byte_filter, payload, expected
+):
+    reg = make_register(writable=True, byte_filter=byte_filter, encoding="big_endian")
+    assert reg.writes_part_of_register()
+    value = reg.get_rawdata_from_value(payload)
+    assert len(value) == reg.value_length
+    merged = reg.merge_value_into_rawdata(value, DEVICE_IDENTIFICATION)
+    assert merged.hex() == expected
+    # the register read from the device is not modified in place
+    assert DEVICE_IDENTIFICATION.hex() == "20cb04600000010a"
+
+
+def test_partial_write_value_must_fit_the_filtered_bytes():
+    reg = make_register(writable=True, byte_filter="b:1:1")
+    assert reg.get_rawdata_from_value("255") == bytearray([0xFF])
+    assert reg.get_rawdata_from_value("256") is None
+
+
+@pytest.mark.parametrize("current", [None, bytearray([1, 2, 3])])
+def test_partial_write_without_a_valid_read_is_refused(current, caplog):
+    reg = make_register(writable=True, byte_filter="b:1:1")
+    assert reg.merge_value_into_rawdata(bytearray([0xFF]), current) is None
+    assert "must be read first" in caplog.text
+
+
+def test_enum_honors_the_byte_filter():
+    reg = make_register(
+        type="enum",
+        enum={0x04: "four", 0x60: "sixty"},
+        byte_filter="b:3:3",
+        writable=True,
+    )
+    assert reg.get_value_from_rawdata(DEVICE_IDENTIFICATION) == "sixty"
+    merged = reg.merge_value_into_rawdata(
+        reg.get_rawdata_from_value("four"), DEVICE_IDENTIFICATION
+    )
+    assert merged.hex() == "20cb04040000010a"
 
 
 def test_new_register_keys_have_defaults(tmp_path):
