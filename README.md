@@ -16,19 +16,22 @@ This project connects a [Viessmann](https://en.wikipedia.org/wiki/Viessmann) dev
 > [!IMPORTANT]
 > This project is an independent work and is not associated with, sponsored by, or connected to the Viessmann company in any manner. Viessmann and all related trademarks, product names, and device names are trademarks or registered trademarks of Viessmann and remain the exclusive property of Viessmann.
 
+> [!IMPORTANT]
+> Upgrading from version 1.x.x ? Use the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/) for easy migration to 2.x.x
+
 ## Table of contents
 
-- [What is Optolink?](#what-is-optolink)
-- [Architecture](#architecture)
-- [Hardware requirements](#hardware-requirements)
-- [Features](#features)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Serial port naming](#serial-port-naming)
-- [Home Assistant integration](#home-assistant-integration)
+- [What is Optolink?](#-what-is-optolink)
+- [Architecture](#-architecture)
+- [Hardware requirements](#-hardware-requirements)
+- [Features](#-features)
+- [Installation](#-installation)
+- [Configuration](#-configuration)
+- [Serial port naming](#-serial-port-naming)
+- [Home Assistant integration](#-home-assistant-integration)
 - [Labelling the hardware](#labelling-the-hardware)
-- [Roadmap](#roadmap)
-- [Related projects](#related-projects)
+- [Roadmap](#-roadmap)
+- [Related projects](#-related-projects)
 
 ## 🧩 What is Optolink?
 
@@ -147,21 +150,24 @@ Each entry of `registers_poll_list` has a `name`, which also gives its MQTT topi
 
 | Section | Keys | Purpose |
 |---|---|---|
-| `register` | `address`, `length`, `type`, `encoding`, `signed`, `scale_factor`, `enum`, `writable`, `copy_from` | the register of the Viessmann device, and how its bytes are decoded |
+| `register` | `address`, `length`, `type`, `encoding`, `signed`, `scale_factor`, `enum`, `writable`, `copy_from` | the register of the Viessmann device, and how its bytes are decoded; this information is the hard part to discover, see the section `How to discover register addresses/length/encoding`  |
 | `processing` | `sampling_period_seconds` (mandatory), `byte_filter`, `formatter` | how often the register is polled, and how the decoded value is transformed |
 | `ha_discovery` | see [optolink2mqtt.yaml](./optolink2mqtt.yaml) | how the value is presented to Home Assistant (optional) |
 
+Example:
+
 ```yaml
   - name: external_temperature
-    register:
+    register: # this section lists all properties of the register that were defined by Viessmann and cannot be customized
       address: 0x0101
       length: 2
       type: float
       scale_factor: 0.1
       signed: true
-    processing:
+    processing: # this section defines how this software will process the acquired register value
       sampling_period_seconds: 10
-    ha_discovery:
+      formatter: "{{ x }}"
+    ha_discovery: # this section defines how to present the register to HomeAssistant (optional)
       name: "External Temperature"
       platform: sensor
       device_class: temperature
@@ -179,23 +185,33 @@ The `register.type` attribute of each entry says how its bytes are decoded:
 | `enum` | little-endian integer mapped to a label by the `enum` dictionary | label, e.g. `DHW only` |
 | `datetime_bcd` | the 8-byte Viessmann DateTimeBCD format | ISO 8601 date/time, e.g. `2026-12-24T00:00:00+01:00` |
 
-A `scale_factor` other than 1 requires `type: float`, and an `enum` dictionary requires `type: enum`. Configuration files written for older versions must add the `type` to these registers.
+A `scale_factor` other than 1 requires `type: float`, and an `enum` dictionary requires `type: enum`.
 
 A `datetime_bcd` register is published as an ISO 8601 date/time, or as `None` when the date/time is not set on the device (Viessmann stores 1970-01-01 for that). The device clock has no timezone: set `optolink.timezone` to its IANA timezone, e.g. `Europe/Berlin`, otherwise the timezone of the host is used. Writing an ISO 8601 date/time sets the register, converting it to the device timezone if it carries a timezone; writing `None` clears it.
 In Home Assistant, use the `datetime` platform for a writable register (Home Assistant 2026.5 or later), or the `sensor` platform with `device_class: timestamp` for a read-only one.
 
-### Byte order, formatting and split registers
+### Byte order
 
-Some registers pack several values, e.g. the 8-byte device identification block at `0x00F8`. These optional attributes help to publish each value on its own:
+The `register.encoding` attribute sets the byte order of `int`, `float` and `enum` registers: `little_endian` (the default) or `big_endian`. With `big_endian` the bytes are kept in address order, the first one being the most significant.
 
-| Attribute | Meaning | Default |
-|---|---|---|
-| `processing.byte_filter` | decode only bytes `b:<start>:<end>` (both inclusive, zero-based) | all bytes |
-| `register.encoding` | byte order of `int`, `float` and `enum` registers: `little_endian` or `big_endian` (keep the address order) | `little_endian` |
-| `processing.formatter` | [Jinja2 template](https://jinja.palletsprojects.com/en/stable/templates/) rendering the decoded value `x` into the published string, e.g. `"0x{{ '%04X' \| format(x) }}"`. Read-only registers only. | none |
-| `register.copy_from` | name of another entry whose whole `register` section is copied; the keys set next to `copy_from` override the copied ones, except `address` and `length`, which cannot be set with it | none |
+### Formatting
 
-A writable register cannot have a `byte_filter`, since a write sets all of its bytes: when copying from a writable entry, set `writable: false`.
+The `processing.formatter` attribute is a [Jinja2 template](https://jinja.palletsprojects.com/en/stable/templates/) that renders the decoded value `x` into the published string, e.g. `"0x{{ '%04X' | format(x) }}"`. It is optional, and it can only be used on read-only registers. Some common templates:
+
+| Template | Register `type` | Decoded `x` | Published |
+|---|---|---|---|
+| `"0x{{ '%04X' \| format(x) }}"` | `int` | `1234` | `0x04D2` |
+| `"{{ '%X' \| format(x) }}"` | `int` | `1234` | `4D2` |
+| `"{{ '%.1f' \| format(x) }}"` | `float` | `21.461` | `21.5` |
+
+Formatters run in a Jinja2 sandbox and are checked at startup; a formatter failing on a value at runtime logs an error and skips publishing that value. A sensor with a formatter gets no default `state_class`, since its value may not be a number.
+
+### Split registers
+
+Some registers pack several values, e.g. the 8-byte device identification block at `0x00F8`. Two optional attributes help to publish each value on its own:
+
+- `processing.byte_filter` decodes only the bytes `b:<start>:<end>` (both inclusive, zero-based) of an `int` or `float` register. By default all bytes are decoded. A writable register cannot have a `byte_filter`, since a write sets all of its bytes.
+- `register.copy_from` names another entry whose whole `register` section is copied; the keys set next to `copy_from` override the copied ones.
 
 All entries with the same register address and length are read from the device only once per poll and decoded for each of them, so they must have the same `processing.sampling_period_seconds`. For example, with the bytes `20 CB 04 60 00 00 01 0A`:
 
@@ -218,13 +234,12 @@ All entries with the same register address and length are read from the device o
       formatter: "0x{{ '%02X' | format(x) }}" # publishes "0x04"
 ```
 
-Formatters run in a Jinja2 sandbox and are checked at startup; a formatter failing on a value at runtime logs an error and skips publishing that value. A sensor with a formatter gets no default `state_class`, since its value may not be a number.
-
 ### Configuration version
 
 The top-level `config_version` key says which version of the configuration format a file is written for. Each optolink2mqtt release accepts exactly one version and refuses to start (exit code 2) with any other, explaining why. Files without `config_version` are version 1. The version matches the major version of optolink2mqtt: 1.x releases use version 1, 2.x releases version 2. Version 2 moved the keys of each register entry into the `register` and `processing` sections, renaming `register` to `address`, and requires a `type` for scaled and enumerated registers.
 
-When a release bumps the version, convert your file with the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/): paste the current file and copy the converted one, with the changes highlighted. It runs entirely in your browser. The schema and example file of each older version are kept in [docs/old_config_formats](./docs/old_config_formats/).
+When a release bumps the version, convert your file with the [configuration upgrade tool](https://f18m.github.io/viessmann-optolink2mqtt/config-upgrade/): paste the current file and copy the converted one, with the changes highlighted. It runs entirely in your browser.
+
 
 ## How to discover register addresses/length/encoding
 
