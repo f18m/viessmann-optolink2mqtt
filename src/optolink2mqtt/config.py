@@ -487,7 +487,15 @@ class Config:
                     f"{entry['name']}: Invalid 'ha_discovery.platform' attribute in configuration file: {h['platform']}. Expected one of {HA_SUPPORTED_PLATFORMS}"
                 )
             if "device_class" not in h:
-                h["device_class"] = None
+                # HomeAssistant accepts the "options" of an enum register (see
+                # OptolinkVS2Register.ha_discovery_has_options()) only on an "enum" sensor
+                h["device_class"] = (
+                    "enum"
+                    if h["platform"] == "sensor"
+                    and reg["type"] == "enum"
+                    and entry["processing"]["formatter"] is None
+                    else None
+                )
             elif h["device_class"] not in HA_SUPPORTED_DEVICE_CLASSES[h["platform"]]:
                 raise ValueError(
                     f"{entry['name']}: Invalid 'ha_discovery.device_class' attribute in configuration file: {h['device_class']}. Expected one of {HA_SUPPORTED_DEVICE_CLASSES}"

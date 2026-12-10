@@ -189,7 +189,33 @@ registers_poll_list:
       # "select" for enumerated values, "number" for numeric values, "switch" for on/off values
       platform: select
       entity_category: config
-  
+
+  # another enumerated value, read-only and taken from a single byte of a longer register
+  # with "processing.byte_filter": the error code of a Vitoladens 300-C is the last byte
+  # of the 29-byte block at 0xA132. A writable enum can have a "byte_filter" too.
+  # In HomeAssistant, a read-only enum uses the "sensor" platform: its "device_class"
+  # defaults to "enum", the only one HomeAssistant accepts for it, and it cannot have a
+  # "state_class" or "unit_of_measurement". Values missing from the "enum" dictionary are
+  # published as "Unknown (<value>)", which HomeAssistant ignores, so list them all.
+
+  - name: error_code
+    register:
+      address: 0xA132
+      length: 29
+      type: enum
+      enum:
+        0: "No error"
+        2: "Safety chain fault"
+        4: "Burner fault 04"
+    processing:
+      sampling_period_seconds: 300
+      byte_filter: "b:28:28"
+    ha_discovery:
+      name: "Error Code"
+      platform: sensor
+      entity_category: diagnostic
+      icon: mdi:alert-circle-outline
+
   # another register example, showing a writable target temperature:
 
   - name: dhw_temperature_set

@@ -683,6 +683,38 @@ class OptolinkVS2Register:
                 f"which requires 'type: {OptolinkVS2Register.TYPE_DAY_TO_DATE}' (found '{self.type}')."
             )
 
+        # HomeAssistant discards the whole discovery message of a sensor with "options"
+        # unless its device class is "enum", and it has no state class or unit
+        if (
+            self.ha_discovery["platform"] == "sensor"
+            and self.ha_discovery_has_options()
+        ):
+            if self.ha_discovery.get("device_class") != "enum":
+                raise ValueError(
+                    f"Register '{self.name}' has 'type: {OptolinkVS2Register.TYPE_ENUM}' and HA discovery "
+                    f"'platform' property 'sensor', which requires 'device_class: enum' "
+                    f"(found '{self.ha_discovery.get('device_class')}')."
+                )
+            for key in ("state_class", "unit_of_measurement"):
+                if self.ha_discovery.get(key) is not None:
+                    raise ValueError(
+                        f"Register '{self.name}' has 'type: {OptolinkVS2Register.TYPE_ENUM}' and HA discovery "
+                        f"'platform' property 'sensor', which cannot have a '{key}'."
+                    )
+
+    def ha_discovery_has_options(self) -> bool:
+        """
+        Returns True if the HomeAssistant discovery message lists the labels of the enum
+        dictionary as "options": for "select" and "sensor" enum registers whose published
+        value is the label itself, i.e. without a formatter.
+        """
+        return (
+            self.ha_discovery is not None
+            and self.ha_discovery["platform"] in ("select", "sensor")
+            and self.enum_dict is not None
+            and self._formatter_template is None
+        )
+
     def get_ha_unique_id(self, device_name: str) -> str:
         """
         Returns a reasonable-unique ID to be used inside HA discovery messages
@@ -747,13 +779,8 @@ class OptolinkVS2Register:
             if self.ha_discovery.get(o) is not None:
                 msg[o] = self.ha_discovery[o]
 
-        # "options" field is populated only for "select" and "sensor" platform with enum_dict defined
-        if (
-            self.ha_discovery["platform"] == "select"
-            or self.ha_discovery["platform"] == "sensor"
-        ):
-            if self.enum_dict is not None:
-                msg["options"] = list(self.enum_dict.values())
+        if self.ha_discovery_has_options():
+            msg["options"] = list(self.enum_dict.values())
 
         # "command_topic" is populated only for platforms that allow HomeAssistant to send commands / write values:
         if self.writable:

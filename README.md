@@ -227,6 +227,9 @@ The `register.type` attribute of each entry says how its bytes are decoded:
 
 A `scale_factor` other than 1 requires `type: float`, and an `enum` dictionary requires `type: enum`.
 
+An `enum` register is published as the label of its value, or as `Unknown (<value>)` for a value missing from the `enum` dictionary. Like `int` registers, it can decode only some bytes of a longer register with a `byte_filter` (see [Split registers](#split-registers)), for reads and writes.
+In Home Assistant, use the `select` platform for a writable register, or the `sensor` platform for a read-only one. Home Assistant receives the labels as the entity `options`, so a `sensor` gets `device_class: enum` by default and cannot have a `state_class` or `unit_of_measurement`. Home Assistant ignores values that are not among the options, so list every value in the `enum` dictionary. A sensor with a `formatter` is a plain text sensor instead, without options.
+
 A `datetime_bcd` register is published as an ISO 8601 date/time, or as `None` when the date/time is not set on the device (Viessmann stores 1970-01-01 for that). The device clock has no timezone: set `optolink.timezone` to its IANA timezone, e.g. `Europe/Berlin`, otherwise the timezone of the host is used. Writing an ISO 8601 date/time sets the register, converting it to the device timezone if it carries a timezone; writing `None` clears it.
 In Home Assistant, use the `datetime` platform for a writable register (Home Assistant 2026.5 or later), or the `sensor` platform with `device_class: timestamp` for a read-only one.
 
