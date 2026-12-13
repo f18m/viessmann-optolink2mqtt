@@ -326,6 +326,7 @@ When a release bumps the version, convert your file with the [configuration upgr
 
 This is typically the most difficult/convoluted step.
 I tried to provide a step-by-step procedure in [this wiki page](https://github.com/f18m/viessmann-optolink2mqtt/wiki/How-to-find-the-register-mappings-for-your-device).
+The wiki includes suggestions on how to use AI agents / AI-assisted registry discovery. In my experience this is very effective and an AI agent loaded with the right context and with the `viessmann-optolink2mqtt` tool (in read-only mode) can quickly give you the full configuration and save you a lot of time.
 Feedback is welcome.
 
 As you will read on the wiki, exploring the registers of your Viessmann device is much simpler using the `read-register` helper provided by viessmann-optolink2mqtt. So checkout next section.
@@ -451,6 +452,7 @@ If you are looking for a specific feature, open an [issue](https://github.com/f1
 
 ## 🔗 Related projects
 
+- [Viessmann Register Map](https://github.com/f18m/viessmann-parameters-english): Viessmann register maps
 - [Optolink Splitter](https://github.com/philippoo66/optolink-splitter): the original project that inspired this one
 - [Optolink Bridge](https://github.com/kristian/optolink-bridge/): an approach based on the Optolink Splitter idea that requires a VitoConnect device and creates a man-in-the-middle bridge
 - [openv vcontrold](https://github.com/openv/vcontrold): an older C-based implementation of the VS1 and VS2 protocols; its wiki contains extensive protocol details in German
