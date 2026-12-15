@@ -421,7 +421,8 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="o
 
 4. Use `/dev/optolinkUSB` in [optolink2mqtt.yaml](./optolink2mqtt.yaml) and pass `--device=/dev/optolinkUSB` in Docker commands when needed.
 
-With Docker, a stable symlink is not enough on its own, because a running container keeps the device it was given at start: see [Docker](#docker) and [Docker Compose](#docker-compose) for how the container recovers after a re-enumeration.
+With Docker, a stable symlink is not enough on its own, because a running container keeps the device it was given at start: see [Docker](#docker) and [Docker Compose](#docker-compose) for an approach mounting the whole `/dev` that you can use in combination to the stable symlink approach described above.
+
 
 <a id="home-assistant-integration"></a>
 
