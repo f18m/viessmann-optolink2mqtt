@@ -2,16 +2,7 @@
 # Docker Compose configuration for the Optolink2mqtt service
 # See https://github.com/f18m/viessmann-optolink2mqtt
 #
-# This setup survives the USB serial adapter being re-enumerated by the kernel
-# (e.g. /dev/ttyUSB0 becoming /dev/ttyUSB1 after a USB reset) without restarting
-# the container: the host /dev is visible read-only under /hostdev, so a stable
-# path always leads to the current device node. Set optolink.serial_port in
-# optolink2mqtt.yaml to a stable path under /hostdev, for example:
-#   /hostdev/optolinkUSB                  (udev symlink, see "Serial port naming" in the README)
-#   /hostdev/serial/by-id/usb-<adapter>   (created by udev on most distributions)
-# See the "Docker Compose" section of the README for details and for a simpler
-# setup that maps a single device.
-#
+
 
 services:
   optolink2mqtt:
@@ -20,7 +11,12 @@ services:
     hostname: ${HOSTNAME:-optolink2mqtt}
     restart: unless-stopped
     volumes:
+      # Your configuration file for optolink2mqtt
+      # Adapt to your specific Viessmann device:
       - ./optolink2mqtt.yaml:/etc/optolink2mqtt/optolink2mqtt.yaml:ro
+      # Mapping the whole /dev survives the USB serial adapter being re-enumerated by the kernel
+      # (e.g. /dev/ttyUSB0 becoming /dev/ttyUSB1 after a USB reset) without restarting
+      # the container; see https://github.com/f18m/viessmann-optolink2mqtt/issues/111
       - /dev:/hostdev:ro
     device_cgroup_rules:
       # allow USB serial adapters named /dev/ttyUSB* (device major number 188)
@@ -31,6 +27,5 @@ services:
     # device_cgroup_rules above, and set optolink.serial_port to /dev/ttyUSB0.
     # If the adapter is re-enumerated, the container then recovers only when it
     # restarts (see optolink.reconnect_timeout_sec in optolink2mqtt.yaml).
-    # See https://github.com/f18m/viessmann-optolink2mqtt/issues/111
     #devices:
     #  - /dev/ttyUSB0:/dev/ttyUSB0
