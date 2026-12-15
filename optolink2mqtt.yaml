@@ -24,6 +24,8 @@ logging:
 
 optolink:
   # Serial port for Optolink device (mandatory, default: '/dev/ttyUSB0')
+  # Prefer a stable path, such as a udev symlink (see "Serial port naming" in the README).
+  # With the provided docker-compose.yml, use a path under /hostdev, e.g. '/hostdev/optolinkUSB'.
   serial_port: '/dev/ttyUSB0'
   # Useful for debugging purposes only
   show_received_bytes: False
@@ -33,7 +35,10 @@ optolink:
   # so that if a power cycle of the Viessmann device is happening, its boot process won't be interrupted by Optolink traffic.
   reconnect_period_sec: 60
   # Give up (and exit with an error) if the Optolink serial port cannot be (re)opened 
-  # within this time
+  # within this time; 0 means retry forever.
+  # In Docker with a 'devices' mapping, keep this above 0: exiting lets the restart policy
+  # start the container again with the current device node, after the USB adapter is
+  # re-enumerated (e.g. /dev/ttyUSB0 becoming /dev/ttyUSB1). With 0, the container never recovers.
   reconnect_timeout_sec: 600
   # Re-initialize the VS2 protocol after this many consecutive read/write failures (e.g. after a heat pump power cycle)
   max_consecutive_failures_before_reinit: 3

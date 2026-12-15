@@ -146,6 +146,16 @@ docker logs -f optolink2mqtt
 
 The `--restart=unless-stopped` option ensures the container is restarted after a system reboot.
 
+`--device` gives the container a copy of the host device node as it is when the container starts. If the kernel re-enumerates the USB adapter while the container runs (for example after a USB reset, `/dev/ttyUSB0` becomes `/dev/ttyUSB1`), that copy points to a device that no longer exists, and optolink2mqtt cannot reconnect from inside the container. Mapping a [stable udev symlink](#serial-port-naming) such as `--device=/dev/optolinkUSB` does not help on its own: Docker follows the symlink only when the container starts.
+
+The container recovers by restarting: after `optolink.reconnect_timeout_sec` (600 seconds by default) without a working serial connection, optolink2mqtt exits, the restart policy starts the container again, and Docker maps the device the stable symlink points to at that time. For this to work:
+
+- keep a restart policy (`--restart=unless-stopped` or `--restart=always`);
+- map a stable path (`--device=/dev/optolinkUSB` or `--device=/dev/serial/by-id/...`), not `/dev/ttyUSB0`;
+- keep `optolink.reconnect_timeout_sec` above 0: with 0, optolink2mqtt retries forever and the container never restarts. Lower it for a faster recovery.
+
+To recover by hand, `docker restart optolink2mqtt` is enough; the container doesn't need to be recreated. To recover without any restart, use the setup of the provided [docker-compose.yml](#docker-compose).
+
 The container runs as an unprivileged user that belongs to the `dialout` group (gid 20), which owns serial devices on Debian, Ubuntu and Raspberry Pi OS. If the serial device on your host belongs to another group (check with `ls -ln /dev/ttyUSB0`), add `--group-add <gid of that group>` to the `docker run` command.
 
 The Docker image supports three architectures: `amd64`, `armv7`, and `arm64`.
@@ -171,7 +181,14 @@ To connect over TLS, set `mqtt.broker.tls: true` (the default when `mqtt.broker.
 
 ### Docker Compose
 
-If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file and adapt the serial port name to your system, for example replacing `/dev/ttyUSB0` with the actual port provided by your device.
+If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file. It keeps working when the kernel re-enumerates the USB adapter, without restarting the container:
+
+- the host `/dev` is mounted read-only at `/hostdev`, so new device nodes and udev symlinks show up in the container as soon as the host creates them (read-only still lets optolink2mqtt read from and write to the serial port);
+- `device_cgroup_rules` allows the container to open USB serial devices named `/dev/ttyUSB*` (device major number 188). For adapters named `/dev/ttyACM*`, uncomment the rule for major number 166.
+
+Set `optolink.serial_port` in your config file to a stable path under `/hostdev`: either the udev symlink described in [Serial port naming](#serial-port-naming), for example `/hostdev/optolinkUSB`, or the symlink that udev creates on most distributions under `/dev/serial/by-id/`, for example `/hostdev/serial/by-id/usb-<adapter name>-if00-port0` (list them on the host with `ls -l /dev/serial/by-id/`). After a re-enumeration, optolink2mqtt reconnects within `optolink.reconnect_period_sec`.
+
+This setup lets the container open any USB serial device of the host, not only the Optolink adapter. That's fine on a machine dedicated to optolink2mqtt; otherwise, use the commented-out `devices` mapping of a single adapter in the same file, which recovers from a re-enumeration only by restarting, as described for [Docker](#docker).
 
 <a id="configuration"></a>
 
@@ -411,6 +428,8 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="o
 3. Unplug and reconnect the Optolink cable.
 
 4. Use `/dev/optolinkUSB` in [optolink2mqtt.yaml](./optolink2mqtt.yaml) and pass `--device=/dev/optolinkUSB` in Docker commands when needed.
+
+With Docker, a stable symlink is not enough on its own, because a running container keeps the device it was given at start: see [Docker](#docker) and [Docker Compose](#docker-compose) for how the container recovers after a re-enumeration.
 
 <a id="home-assistant-integration"></a>
 
