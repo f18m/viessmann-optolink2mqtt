@@ -131,11 +131,16 @@ The Docker image ships its own Python, so it doesn't depend on the Python versio
 
 ### Docker
 
-When using Docker, provide the YAML config path and the serial port name in the command line. For example, `/dev/ttyUSB0`:
+When using Docker, provide the YAML config path. 
+You also need to give access to the serial port device, e.g., `/dev/ttyUSB0`.
+The suggested way to do this is by mounting the whole `/dev` host folder in the container
+so that in case of USB re-enumeration the container can see the newly-created USB serial
+port (see [this issue](https://github.com/f18m/viessmann-optolink2mqtt/issues/111) for more details):
 
 ```sh
-docker run -d -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
-    --device=/dev/ttyUSB0 \
+docker run -d \
+    -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
+    -v /dev:/hostdev:ro \
     --hostname $(hostname) \
     --name optolink2mqtt \
     --restart=unless-stopped \
@@ -146,6 +151,9 @@ docker logs -f optolink2mqtt
 
 The `--restart=unless-stopped` option ensures the container is restarted after a system reboot.
 
+`-v /dev:/hostdev:ro` gives the container a copy of the host device tree. This helps in case of USB resets; see also [stable udev symlink](#serial-port-naming) to learn how to create a stable name like e.g. `/dev/optolinkUSB` for your USB Optolink adapter.
+In alternative you can use `--device=/dev/optolinkUSB` if you don't like mounting the whole `/dev`.
+
 The container runs as an unprivileged user that belongs to the `dialout` group (gid 20), which owns serial devices on Debian, Ubuntu and Raspberry Pi OS. If the serial device on your host belongs to another group (check with `ls -ln /dev/ttyUSB0`), add `--group-add <gid of that group>` to the `docker run` command.
 
 The Docker image supports three architectures: `amd64`, `armv7`, and `arm64`.
@@ -153,10 +161,11 @@ The Docker image supports three architectures: `amd64`, `armv7`, and `arm64`.
 If your MQTT broker requires authentication, set `MQTT_BROKER_PASSWORD` to provide the password as an environment variable. Alternatively, mount a Docker secret file and set `MQTT_BROKER_PASSWORD_FILE` to the file path:
 
 ```sh
-docker run -d -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
+docker run -d \
+    -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
+    -v /dev:/hostdev:ro \
     -v <path to secret file>:/run/secrets/mqtt_broker_password:ro \
     --env MQTT_BROKER_PASSWORD_FILE=/run/secrets/mqtt_broker_password \
-    --device=/dev/ttyUSB0 \
     --hostname $(hostname) \
     --name optolink2mqtt \
     --restart=unless-stopped \
@@ -171,7 +180,7 @@ To connect over TLS, set `mqtt.broker.tls: true` (the default when `mqtt.broker.
 
 ### Docker Compose
 
-If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file and adapt the serial port name to your system, for example replacing `/dev/ttyUSB0` with the actual port provided by your device.
+If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file. 
 
 <a id="configuration"></a>
 
@@ -411,6 +420,9 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="o
 3. Unplug and reconnect the Optolink cable.
 
 4. Use `/dev/optolinkUSB` in [optolink2mqtt.yaml](./optolink2mqtt.yaml) and pass `--device=/dev/optolinkUSB` in Docker commands when needed.
+
+With Docker, a stable symlink is not enough on its own, because a running container keeps the device it was given at start: see [Docker](#docker) and [Docker Compose](#docker-compose) for an approach mounting the whole `/dev` that you can use in combination to the stable symlink approach described above.
+
 
 <a id="home-assistant-integration"></a>
 

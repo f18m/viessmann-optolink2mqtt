@@ -3,13 +3,29 @@
 # See https://github.com/f18m/viessmann-optolink2mqtt
 #
 
+
 services:
   optolink2mqtt:
     image: ghcr.io/f18m/optolink2mqtt:latest
     container_name: optolink2mqtt
     hostname: ${HOSTNAME:-optolink2mqtt}
     restart: unless-stopped
-    devices:
-      - /dev/ttyUSB0:/dev/ttyUSB0
     volumes:
+      # Your configuration file for optolink2mqtt
+      # Adapt to your specific Viessmann device:
       - ./optolink2mqtt.yaml:/etc/optolink2mqtt/optolink2mqtt.yaml:ro
+      # Mapping the whole /dev survives the USB serial adapter being re-enumerated by the kernel
+      # (e.g. /dev/ttyUSB0 becoming /dev/ttyUSB1 after a USB reset) without restarting
+      # the container; see https://github.com/f18m/viessmann-optolink2mqtt/issues/111
+      - /dev:/hostdev:ro
+    device_cgroup_rules:
+      # allow USB serial adapters named /dev/ttyUSB* (device major number 188)
+      - 'c 188:* rwm'
+      # uncomment for adapters named /dev/ttyACM* (device major number 166)
+      #- 'c 166:* rwm'
+    # Simpler alternative: map only the adapter, without the /dev volume and the
+    # device_cgroup_rules above, and set optolink.serial_port to /dev/ttyUSB0.
+    # If the adapter is re-enumerated, the container then recovers only when it
+    # restarts (see optolink.reconnect_timeout_sec in optolink2mqtt.yaml).
+    #devices:
+    #  - /dev/ttyUSB0:/dev/ttyUSB0
