@@ -31,5 +31,6 @@ services:
     # device_cgroup_rules above, and set optolink.serial_port to /dev/ttyUSB0.
     # If the adapter is re-enumerated, the container then recovers only when it
     # restarts (see optolink.reconnect_timeout_sec in optolink2mqtt.yaml).
+    # See https://github.com/f18m/viessmann-optolink2mqtt/issues/111
     #devices:
     #  - /dev/ttyUSB0:/dev/ttyUSB0

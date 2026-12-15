@@ -131,11 +131,16 @@ The Docker image ships its own Python, so it doesn't depend on the Python versio
 
 ### Docker
 
-When using Docker, provide the YAML config path and the serial port name in the command line. For example, `/dev/ttyUSB0`:
+When using Docker, provide the YAML config path. 
+You also need to give access to the serial port device, e.g., `/dev/ttyUSB0`.
+The suggested way to do this is by mounting the whole `/dev` host folder in the container
+so that in case of USB re-enumeration the container can see the newly-created USB serial
+port (see [this issue](https://github.com/f18m/viessmann-optolink2mqtt/issues/111) for more details):
 
 ```sh
-docker run -d -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
-    --device=/dev/ttyUSB0 \
+docker run -d \
+    -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
+    -v /dev:/hostdev:ro \
     --hostname $(hostname) \
     --name optolink2mqtt \
     --restart=unless-stopped \
@@ -146,15 +151,8 @@ docker logs -f optolink2mqtt
 
 The `--restart=unless-stopped` option ensures the container is restarted after a system reboot.
 
-`--device` gives the container a copy of the host device node as it is when the container starts. If the kernel re-enumerates the USB adapter while the container runs (for example after a USB reset, `/dev/ttyUSB0` becomes `/dev/ttyUSB1`), that copy points to a device that no longer exists, and optolink2mqtt cannot reconnect from inside the container. Mapping a [stable udev symlink](#serial-port-naming) such as `--device=/dev/optolinkUSB` does not help on its own: Docker follows the symlink only when the container starts.
-
-The container recovers by restarting: after `optolink.reconnect_timeout_sec` (600 seconds by default) without a working serial connection, optolink2mqtt exits, the restart policy starts the container again, and Docker maps the device the stable symlink points to at that time. For this to work:
-
-- keep a restart policy (`--restart=unless-stopped` or `--restart=always`);
-- map a stable path (`--device=/dev/optolinkUSB` or `--device=/dev/serial/by-id/...`), not `/dev/ttyUSB0`;
-- keep `optolink.reconnect_timeout_sec` above 0: with 0, optolink2mqtt retries forever and the container never restarts. Lower it for a faster recovery.
-
-To recover by hand, `docker restart optolink2mqtt` is enough; the container doesn't need to be recreated. To recover without any restart, use the setup of the provided [docker-compose.yml](#docker-compose).
+`-v /dev:/hostdev:ro` gives the container a copy of the host device tree. This helps in case of USB resets; see also [stable udev symlink](#serial-port-naming) to learn how to create a stable name like e.g. `/dev/optolinkUSB` for your USB Optolink adapter.
+In alternative you can use `--device=/dev/optolinkUSB` if you don't like mounting the whole `/dev`.
 
 The container runs as an unprivileged user that belongs to the `dialout` group (gid 20), which owns serial devices on Debian, Ubuntu and Raspberry Pi OS. If the serial device on your host belongs to another group (check with `ls -ln /dev/ttyUSB0`), add `--group-add <gid of that group>` to the `docker run` command.
 
@@ -163,10 +161,11 @@ The Docker image supports three architectures: `amd64`, `armv7`, and `arm64`.
 If your MQTT broker requires authentication, set `MQTT_BROKER_PASSWORD` to provide the password as an environment variable. Alternatively, mount a Docker secret file and set `MQTT_BROKER_PASSWORD_FILE` to the file path:
 
 ```sh
-docker run -d -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
+docker run -d \
+    -v <your config file>:/etc/optolink2mqtt/optolink2mqtt.yaml \
+    -v /dev:/hostdev:ro \
     -v <path to secret file>:/run/secrets/mqtt_broker_password:ro \
     --env MQTT_BROKER_PASSWORD_FILE=/run/secrets/mqtt_broker_password \
-    --device=/dev/ttyUSB0 \
     --hostname $(hostname) \
     --name optolink2mqtt \
     --restart=unless-stopped \
@@ -181,14 +180,7 @@ To connect over TLS, set `mqtt.broker.tls: true` (the default when `mqtt.broker.
 
 ### Docker Compose
 
-If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file. It keeps working when the kernel re-enumerates the USB adapter, without restarting the container:
-
-- the host `/dev` is mounted read-only at `/hostdev`, so new device nodes and udev symlinks show up in the container as soon as the host creates them (read-only still lets optolink2mqtt read from and write to the serial port);
-- `device_cgroup_rules` allows the container to open USB serial devices named `/dev/ttyUSB*` (device major number 188). For adapters named `/dev/ttyACM*`, uncomment the rule for major number 166.
-
-Set `optolink.serial_port` in your config file to a stable path under `/hostdev`: either the udev symlink described in [Serial port naming](#serial-port-naming), for example `/hostdev/optolinkUSB`, or the symlink that udev creates on most distributions under `/dev/serial/by-id/`, for example `/hostdev/serial/by-id/usb-<adapter name>-if00-port0` (list them on the host with `ls -l /dev/serial/by-id/`). After a re-enumeration, optolink2mqtt reconnects within `optolink.reconnect_period_sec`.
-
-This setup lets the container open any USB serial device of the host, not only the Optolink adapter. That's fine on a machine dedicated to optolink2mqtt; otherwise, use the commented-out `devices` mapping of a single adapter in the same file, which recovers from a re-enumeration only by restarting, as described for [Docker](#docker).
+If you prefer Docker Compose, use the provided [docker-compose.yml](./docker-compose.yml) file. 
 
 <a id="configuration"></a>
 
