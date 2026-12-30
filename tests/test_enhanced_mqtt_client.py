@@ -21,7 +21,6 @@ def create_client(monkeypatch, ha_discovery_config, registers):
         "test-client",
         False,
         "optolink2mqtt/",
-        "request",
         0,
         False,
         5,
@@ -44,7 +43,7 @@ def test_ha_status_topic_is_subscribed_only_when_discovery_enabled(monkeypatch):
     enabled_client._mqtt_client.on_connect(
         enabled_transport, enabled_client._mqtt_client, Mock(), 0, None
     )
-    assert enabled_transport.subscribe.call_args_list[1].args[0] == (
+    assert enabled_transport.subscribe.call_args_list[0].args[0] == (
         "homeassistant/status"
     )
 
@@ -61,9 +60,7 @@ def test_ha_status_topic_is_subscribed_only_when_discovery_enabled(monkeypatch):
         0,
         None,
     )
-    disabled_transport.subscribe.assert_called_once_with(
-        "request/#", disabled_client._mqtt_client.qos
-    )
+    disabled_transport.subscribe.assert_not_called()
 
 
 def test_discovery_messages_are_published_after_broker_connection(monkeypatch):

@@ -54,7 +54,6 @@ class MqttClient:
         client_id: str,
         clean_session: bool,
         topic_prefix: str,
-        request_topic: str,
         qos: int,
         retain: bool,
         reconnect_period_sec: float,
@@ -66,7 +65,6 @@ class MqttClient:
         assert len(self.topic_prefix) > 0 and self.topic_prefix[-1] == "/"
 
         self.client_id = client_id
-        self.request_topic = request_topic
         self.qos = qos
         self.retain = retain
         self.reconnect_period_sec = reconnect_period_sec
@@ -176,10 +174,13 @@ class MqttClient:
             return True
         return False
 
-    def publish(self, topic: str, payload: str) -> None:
+    def publish(self, topic: str, payload: str, retain: Optional[bool] = None) -> None:
         """
-        Publish a message to the MQTT broker
+        Publish a message to the MQTT broker.
+        When retain is None, the retain flag provided at construction time is used.
         """
+        if retain is None:
+            retain = self.retain
         logging.debug("MqttClient.publish on [%s] value [%s]", topic, payload)
         self.num_published_total += 1
 
@@ -187,7 +188,7 @@ class MqttClient:
         # in case of problems, the on_publish() callback will not be called
         # and the user will see a mismatch between num_published_total and
         # num_published_successful
-        self._mqttc.publish(topic, payload, qos=self.qos, retain=self.retain)
+        self._mqttc.publish(topic, payload, qos=self.qos, retain=retain)
         return
 
     def publish_retained(self, topic: str, payload: str) -> None:
@@ -373,15 +374,6 @@ class MqttClient:
             retain=True,
         )
 
-        if self.request_topic != "":
-            topic = self.request_topic
-            if topic[-1] != "/":
-                topic += "/"
-            topic += "#"  # match all remaining levels in the topic hierarchy
-            logging.info(f"Subscribing to REQUEST topic '{topic}'")
-            mqttc.subscribe(topic, self.qos)
-        # else: request topic is disabled
-
         if self.ha_status_topic != "":
             logging.info(
                 f"Subscribing to HomeAssistant status topic '{self.ha_status_topic}'"
@@ -431,7 +423,7 @@ class MqttClient:
         self, mqttc: paho.Client, userdata: Any, msg: paho.MQTTMessage
     ) -> None:
         """
-        MQTT callback in case a message is received on the REQUEST topic
+        MQTT callback in case a message is received from the subscribed topics
         """
         # NOTE: the payload comes from the network and is not guaranteed to be valid UTF-8;
         # an exception raised here would stop the paho network thread
@@ -439,11 +431,8 @@ class MqttClient:
             f"Received MQTT message: topic=[{msg.topic}] payload=[{msg.payload.decode('UTF-8', errors='replace')}]"
         )
 
-        # NOTE: an empty request_topic or ha_status_topic means the feature is disabled,
-        # and must not match any topic (every topic starts with "")
-        if self.request_topic != "" and msg.topic.startswith(self.request_topic):
-            logging.error("Feature not yet implemented. TODO.")
-        elif self.ha_status_topic != "" and msg.topic == self.ha_status_topic:
+        # NOTE: an empty ha_status_topic means the feature is disabled
+        if self.ha_status_topic != "" and msg.topic == self.ha_status_topic:
             mqtt_payload = msg.payload.decode("UTF-8", errors="replace")
             if mqtt_payload == "online":
                 logging.info(

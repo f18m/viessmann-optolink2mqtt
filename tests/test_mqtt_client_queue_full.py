@@ -25,7 +25,7 @@ def make_client(monkeypatch, maxsize):
     )
     message_queue = queue.Queue(maxsize)
     client = MqttClient(
-        message_queue, "test", False, "optolink2mqtt/test/", "", 0, False, 5, ""
+        message_queue, "test", False, "optolink2mqtt/test/", 0, False, 5, ""
     )
     return client, message_queue
 

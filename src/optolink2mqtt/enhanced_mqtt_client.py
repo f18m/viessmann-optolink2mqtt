@@ -41,7 +41,6 @@ class EnhancedMqttClient:
         client_id: str,
         clean_session: bool,
         topic_prefix: str,
-        request_topic: str,
         qos: int,
         retain: bool,
         reconnect_period_sec: float,
@@ -54,7 +53,6 @@ class EnhancedMqttClient:
             client_id,
             clean_session,
             topic_prefix,
-            request_topic,
             qos,
             retain,
             reconnect_period_sec,
@@ -98,8 +96,8 @@ class EnhancedMqttClient:
             keyfile=keyfile,
         )
 
-    def publish(self, topic: str, payload: str) -> None:
-        self._mqtt_client.publish(topic, payload)
+    def publish(self, topic: str, payload: str, retain: bool | None = None) -> None:
+        self._mqtt_client.publish(topic, payload, retain)
 
     def publish_retained(self, topic: str, payload: str) -> None:
         self._mqtt_client.publish_retained(topic, payload)

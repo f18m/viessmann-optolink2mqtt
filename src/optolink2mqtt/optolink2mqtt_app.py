@@ -18,6 +18,8 @@ limitations under the License.
 """
 
 import argparse
+import concurrent.futures
+import json
 import logging
 import queue
 import sched
@@ -26,21 +28,33 @@ import socket
 import termios
 import threading
 import time
-from typing import Dict, List, Optional, Tuple
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import paho.mqtt.client as paho  # pip install paho-mqtt
 import serial
 
+from . import register_commands
 from .cli import parse_args
 from .config import Config
 from .datetime_bcd import parse_timezone
 from .enhanced_mqtt_client import EnhancedMqttClient
+from .http_server import HttpCommandServer
 from .optolink_interface import (
     OptolinkConnectionFailed,
     OptolinkInterface,
     OptolinkReinitializationRequired,
 )
 from .optolinkvs2_register import OptolinkVS2Register
+from .register_commands import CommandError, RegisterCommand
+
+
+class PendingCommand:
+    """A command queued by another thread, which waits on the future for its response."""
+
+    def __init__(self, command: RegisterCommand) -> None:
+        self.command = command
+        self.future: concurrent.futures.Future = concurrent.futures.Future()
 
 
 class Optolink2MqttApp:
@@ -50,6 +64,13 @@ class Optolink2MqttApp:
     HIGH_SCHEDULER_PRIORITY = 1
     NORMAL_SCHEDULER_PRIORITY = 10
     LOW_SCHEDULER_PRIORITY = 100
+
+    # max time the main loop sleeps before checking for events other than queued messages
+    SLEEP_QUANTUM_SEC = 0.5
+
+    # max time an HTTP client waits for the response to a command, which may be queued
+    # behind the periodic reads
+    COMMAND_TIMEOUT_SEC = 30
 
     def __init__(self) -> None:
         # the app is composed by 4 major components:
@@ -64,6 +85,17 @@ class Optolink2MqttApp:
         # all waits in the main loop go through this event so they wake up immediately
         self.keep_running = False
         self._stop_event = threading.Event()
+
+        # messages taken from the queue while waiting for a reconnection, to be processed
+        # before those still in the queue; used only by the main thread
+        self._deferred_messages: Deque[paho.MQTTMessage] = deque()
+
+        # names of the enabled MQTT commands (see register_commands.py) keyed by their topic
+        self.mqtt_commands: Dict[str, str] = {}
+        # same for the HTTP commands, keyed by their path; the server runs only if there are any
+        self.http_commands: Dict[str, str] = {}
+        self.http_server: Optional[HttpCommandServer] = None
+        self.device_timezone = None
 
         # dict of OptolinkVS2Register instances keyed by their COMMAND TOPIC
         self.register_list_by_cmd_topic = {}
@@ -214,8 +246,29 @@ class Optolink2MqttApp:
     def _wait(self, delay_sec: float) -> bool:
         """
         Waits up to delay_sec seconds, returning early (True) if a stop was requested.
+        The commands received meanwhile are answered right away, since their clients are
+        waiting for a response; the other messages are left for the core loop.
         """
-        return self._stop_event.wait(delay_sec)
+        deadline = time.monotonic() + delay_sec
+        while not self._stop_event.is_set():
+            remaining_sec = deadline - time.monotonic()
+            if remaining_sec <= 0:
+                return False
+            try:
+                item = self.message_queue.get(
+                    timeout=min(remaining_sec, self.SLEEP_QUANTUM_SEC)
+                )
+            except queue.Empty:
+                continue
+            if isinstance(item, PendingCommand) or item.topic in self.mqtt_commands:
+                self._process_queue_item(item)
+            elif len(self._deferred_messages) < self.MAX_PENDING_MESSAGES:
+                self._deferred_messages.append(item)
+            else:
+                logging.warning(
+                    f"Dropping MQTT message on topic [{item.topic}]: too many pending messages"
+                )
+        return True
 
     def setup(self, args: Optional[argparse.Namespace] = None) -> int:
         """
@@ -279,13 +332,20 @@ class Optolink2MqttApp:
         # NOTE: use a monotonic clock: the wall clock can jump (e.g. NTP sync on a
         # Single Board Computer without RTC), which would stall or burst the polling
         self.scheduler = sched.scheduler(time.monotonic, time.sleep)
+        self.device_timezone = parse_timezone(
+            self.config.config["optolink"]["timezone"]
+        )
+        self.mqtt_commands = self.config.get_enabled_commands("mqtt")
+        self.http_commands = self.config.get_enabled_commands("http")
+        reserved_topics = set(self.mqtt_commands)
+        reserved_topics.update(Config.get_response_topic(t) for t in self.mqtt_commands)
         i = 0
         for reg in register_list:
             try:
                 register_instance = OptolinkVS2Register(
                     reg,
                     self.config.config["mqtt"]["publish_topic_prefix"],
-                    parse_timezone(self.config.config["optolink"]["timezone"]),
+                    self.device_timezone,
                 )
             except ValueError as e:
                 logging.error(f"Cannot parse register definition #{i}: {e}. Aborting.")
@@ -301,6 +361,14 @@ class Optolink2MqttApp:
                     f"'{other.name}': register names must be unique once sanitized. Aborting."
                 )
                 return 4
+
+            for topic in (register_instance.get_mqtt_state_topic(), cmd_topic):
+                if topic in reserved_topics:
+                    logging.error(
+                        f"Register definition #{i} '{register_instance.name}' maps to the MQTT "
+                        f"topic '{topic}', which is used by 'mqtt.commands'. Aborting."
+                    )
+                    return 4
 
             logging.info(
                 f"Definition of register#{i}: {register_instance.get_human_readable_description()}"
@@ -338,7 +406,6 @@ class Optolink2MqttApp:
             self.config.config["mqtt"]["clientid"],
             False,  # clean_session
             self.config.config["mqtt"]["publish_topic_prefix"],
-            self.config.config["mqtt"]["request_topic"],
             self.config.config["mqtt"]["qos"],
             self.config.config["mqtt"]["retain"],
             self.config.config["mqtt"]["reconnect_period_sec"],
@@ -370,6 +437,10 @@ class Optolink2MqttApp:
         """
 
         topic = msg.topic
+        if topic in self.mqtt_commands:
+            self._process_mqtt_command(self.mqtt_commands[topic], msg)
+            return
+
         try:
             payload = msg.payload.decode("utf-8")
         except UnicodeDecodeError:
@@ -396,15 +467,6 @@ class Optolink2MqttApp:
         if raw_data is not None and not reg.is_within_write_bounds(raw_data):
             raw_data = None
 
-        # a value occupying only part of the register (byte_filter) is written with a
-        # read-modify-write, to preserve the other bytes; both run on this thread, so no
-        # other write can happen in between
-        if raw_data is not None:
-            current_data = None
-            if reg.writes_part_of_register():
-                current_data = self.optolink_interface.sample_register_rawdata(reg)
-            raw_data = reg.merge_value_into_rawdata(raw_data, current_data)
-
         # perform the write operation
         if raw_data is not None:
             if self.optolink_interface.write_register(reg, raw_data):
@@ -423,12 +485,143 @@ class Optolink2MqttApp:
         # This is useful to do even in case of write failure, because we need to inform ASAP
         # the other MQTT clients that the actual value of the register did not change !
         # The entries sharing the same read are published too, since their bytes may have changed.
+        self._schedule_read_back(self.read_groups[(reg.address, reg.length)])
+
+    def _schedule_read_back(self, regs: List[OptolinkVS2Register]) -> None:
+        """
+        Schedules an immediate read of a register, shared by the given entries.
+        """
         self.scheduler.enter(
             0.01,  # close-to-zero delay
             Optolink2MqttApp.HIGH_SCHEDULER_PRIORITY,
             self._sample_read_group,
-            (self.read_groups[(reg.address, reg.length)],),
+            (regs,),
         )
+
+    #
+    # Commands reading or writing an arbitrary register
+    #
+
+    def _process_queue_item(self, item) -> None:
+        """
+        Processes an item of the message queue: either an MQTT message, or a command
+        queued by submit_command().
+        """
+        if not isinstance(item, PendingCommand):
+            self._process_received_mqtt_message(item)
+            return
+
+        if not item.future.set_running_or_notify_cancel():
+            return  # its client gave up waiting
+        try:
+            item.future.set_result(self._execute_command(item.command))
+        except (termios.error, serial.SerialException) as e:
+            item.future.set_result(self._serial_error_response(item.command, e))
+            raise  # let the main loop recover the serial port
+
+    def _process_mqtt_command(self, name: str, msg: paho.MQTTMessage) -> None:
+        """
+        Runs a command received over MQTT and publishes its response.
+        """
+        if msg.retain:
+            # the broker sends retained messages again at every (re)connection: an old
+            # write must not be repeated each time
+            logging.warning(
+                f"Ignoring the retained message on the command topic '{msg.topic}'"
+            )
+            return
+
+        serial_error = None
+        try:
+            command = RegisterCommand.parse(name, msg.payload, self.device_timezone)
+        except CommandError as e:
+            response = register_commands.error_response(
+                name, e.code, str(e), e.request_id
+            )
+        else:
+            try:
+                response = self._execute_command(command)
+            except (termios.error, serial.SerialException) as e:
+                response = self._serial_error_response(command, e)
+                serial_error = e
+
+        # a response is never retained: it matters only to the client that asked for it
+        self.enhanced_mqtt_client.publish(
+            Config.get_response_topic(msg.topic), json.dumps(response), retain=False
+        )
+        if serial_error is not None:
+            raise serial_error  # let the main loop recover the serial port
+
+    def _execute_command(self, command: RegisterCommand) -> Dict[str, Any]:
+        """
+        Runs a command on the device and returns its response, successful or not.
+        Main thread only. Raises only if the serial port fails.
+        """
+        try:
+            response = command.execute(self.optolink_interface)
+        except CommandError as e:
+            logging.error(f"Command failed: {e}")
+            return register_commands.error_response(
+                command.name, e.code, str(e), e.request_id
+            )
+        logging.info(f"Command executed: {response}")
+
+        if command.name == register_commands.WRITE_REGISTER:
+            # publish ASAP the new value of the polled registers that were overwritten
+            start = command.register.address
+            end = start + command.register.length
+            for (address, length), regs in self.read_groups.items():
+                if address < end and start < address + length:
+                    self._schedule_read_back(regs)
+        return response
+
+    @staticmethod
+    def _serial_error_response(
+        command: RegisterCommand, e: Exception
+    ) -> Dict[str, Any]:
+        return register_commands.error_response(
+            command.name,
+            register_commands.ERROR_DEVICE,
+            f"serial port error: {e}",
+            command.request_id,
+        )
+
+    def submit_command(self, name: str, payload: bytes) -> Dict[str, Any]:
+        """
+        Asks the main thread to run a command, waits for it and returns its response.
+        Called by the threads of the HTTP server.
+        """
+        try:
+            command = RegisterCommand.parse(name, payload, self.device_timezone)
+        except CommandError as e:
+            return register_commands.error_response(name, e.code, str(e), e.request_id)
+
+        pending = PendingCommand(command)
+        try:
+            self.message_queue.put_nowait(pending)
+        except queue.Full:
+            return register_commands.error_response(
+                name,
+                register_commands.ERROR_BUSY,
+                "too many pending messages",
+                command.request_id,
+            )
+        try:
+            return pending.future.result(timeout=self.COMMAND_TIMEOUT_SEC)
+        except concurrent.futures.TimeoutError:
+            # a command still in the queue is cancelled, so that e.g. a write is not
+            # performed long after its client was told that it failed
+            message = (
+                "the command was not executed"
+                if pending.future.cancel()
+                else "the command is still running, its outcome is unknown"
+            )
+            return register_commands.error_response(
+                name,
+                register_commands.ERROR_TIMEOUT,
+                f"no response within {self.COMMAND_TIMEOUT_SEC} seconds: {message}",
+                command.request_id,
+            )
 
     def _core_loop(self) -> None:
         """
@@ -436,13 +629,12 @@ class Optolink2MqttApp:
         Every "sleep quantum" the app wakes up and checks whether
         * it's time to read a register
         * some write request has been received over MQTT
+        * some command has been received over MQTT or HTTP
         * MQTT discovery messages were requested
         * etc
 
         This function exits only in case an exception is thrown
         """
-        sleep_quantum_sec = 0.5
-
         while self.keep_running:
             if self.enhanced_mqtt_client.consume_disconnect_notification():
                 raise socket.error("MQTT client disconnected")
@@ -455,19 +647,22 @@ class Optolink2MqttApp:
             # execute all sampling operations that are due
             delay_for_next_register_sec = self.scheduler.run(blocking=False)
 
-            # wait for an MQTT message until the next sampling operation is due, but
+            # wait for an MQTT message (or a command) until the next sampling operation is due, but
             # wake up at least every quantum to run the checks above; a message is
             # processed as soon as it arrives, and the next one (if any) right after
             # the next scheduler run, so this thread is reused for everything
             # (instead of resorting to a multithread Python app)
-            timeout_sec = sleep_quantum_sec
+            timeout_sec = self.SLEEP_QUANTUM_SEC
             if delay_for_next_register_sec is not None:
                 timeout_sec = min(max(delay_for_next_register_sec, 0), timeout_sec)
-            try:
-                msg = self.message_queue.get(timeout=timeout_sec)
-            except queue.Empty:
-                continue  # no message to process
-            self._process_received_mqtt_message(msg)
+            if self._deferred_messages:
+                item = self._deferred_messages.popleft()
+            else:
+                try:
+                    item = self.message_queue.get(timeout=timeout_sec)
+                except queue.Empty:
+                    continue  # no message to process
+            self._process_queue_item(item)
 
     def run(self) -> int:
         """
@@ -475,6 +670,23 @@ class Optolink2MqttApp:
         This function blocks the main thread till the application is stopped.
         Returns the exit code.
         """
+
+        # open the HTTP port first, to fail right away if it is not available
+        if self.http_commands:
+            http = self.config.config["http"]
+            try:
+                self.http_server = HttpCommandServer(
+                    http["host"],
+                    http["port"],
+                    http["auth_token"],
+                    self.http_commands,
+                    self.submit_command,
+                )
+            except OSError as e:
+                logging.error(
+                    f"Cannot listen for HTTP requests on {http['host']}:{http['port']}: {e}. Aborting."
+                )
+                return 8
 
         # estabilish a connection to the MQTT broker
         broker = self.config.config["mqtt"]["broker"]
@@ -502,8 +714,10 @@ class Optolink2MqttApp:
         for cmd_topic, reg in self.register_list_by_cmd_topic.items():
             if reg.writable:
                 self.enhanced_mqtt_client.subscribe(cmd_topic)
+        for topic in self.mqtt_commands:
+            self.enhanced_mqtt_client.subscribe(topic)
         logging.info(
-            f"Executed {self.enhanced_mqtt_client.num_subscriptions} MQTT subscriptions for writable registers."
+            f"Executed {self.enhanced_mqtt_client.num_subscriptions} MQTT subscriptions for writable registers and commands."
         )
 
         # block the main thread on the MQTT client loop
@@ -520,6 +734,8 @@ class Optolink2MqttApp:
         # Start MQTT processing before Optolink setup so failures during startup can
         # publish status metrics while the interface is retrying.
         self.enhanced_mqtt_client.loop_start()
+        if self.http_server is not None:
+            self.http_server.start()
         try:
             return self._main_loop()
         finally:
@@ -536,9 +752,19 @@ class Optolink2MqttApp:
         # at the start of the application we need to establish the Optolink connection
         # and that might be required later on as well in case of serial port errors
         new_optolink_conn_required = True
+        # how long to wait before the next iteration, after an error
+        retry_delay_sec = None
 
         while self.keep_running:
             try:
+                if retry_delay_sec is not None:
+                    # wait inside the "try": the commands served meanwhile may fail too
+                    delay_sec, retry_delay_sec = retry_delay_sec, None
+                    if self._wait(delay_sec):
+                        break  # stop requested
+                    # reflect a failed Optolink connection on MQTT
+                    self._publish_connection_status()
+
                 if new_optolink_conn_required:
                     self.optolink_interface.connect()
 
@@ -562,7 +788,7 @@ class Optolink2MqttApp:
                 logging.error(
                     f"socket/network error caught: {e}, sleeping for {reconn_period_sec} sec..."
                 )
-                self._wait(reconn_period_sec)
+                retry_delay_sec = reconn_period_sec
 
             # try to recover from SERIAL/OPTOLINK exceptions:
             except (
@@ -582,14 +808,9 @@ class Optolink2MqttApp:
                     # exceeded max time for reconnecting... exit the application
                     return 2 if isinstance(e, OptolinkConnectionFailed) else 1
 
-                if self._wait(reconnect_delay_sec):
-                    break  # stop requested
-
                 # ask for a new optolink connection on the next loop iteration
+                retry_delay_sec = reconnect_delay_sec
                 new_optolink_conn_required = True
-
-                # update the connection status on MQTT to reflect the failed Optolink connection
-                self._publish_connection_status()
 
             except KeyboardInterrupt:
                 logging.warning("KeyboardInterrupt caught, exiting")
@@ -599,8 +820,12 @@ class Optolink2MqttApp:
 
     def _shutdown(self) -> None:
         """
-        Disconnects from the MQTT broker and stops the MQTT client loop.
+        Stops the HTTP server, disconnects from the MQTT broker and stops the MQTT client loop.
         """
+        if self.http_server is not None:
+            self.http_server.stop()
+            self.http_server = None
+
         # publish the "offline" status (a clean disconnect does not trigger the last-will)
         # and disconnect, then stop the event loop of MQTT client
         self.enhanced_mqtt_client.disconnect()

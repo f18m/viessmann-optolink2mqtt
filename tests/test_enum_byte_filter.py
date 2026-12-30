@@ -16,6 +16,11 @@ sys.path.append(SRC_DIR)
 
 from optolink2mqtt.config import Config  # noqa: E402
 from optolink2mqtt.optolink2mqtt_app import Optolink2MqttApp  # noqa: E402
+from optolink2mqtt.optolink_interface import OptolinkInterface  # noqa: E402
+from optolink2mqtt.optolinkvs2_protocol import (  # noqa: E402
+    ErrorCode,
+    OptolinkVS2RxData,
+)
 from optolink2mqtt.optolinkvs2_register import OptolinkVS2Register  # noqa: E402
 
 SCHEMA = os.path.realpath(SRC_DIR + "/optolink2mqtt/schema/optolink2mqtt.schema.yaml")
@@ -204,7 +209,12 @@ def setup_app(monkeypatch, tmp_path) -> Optolink2MqttApp:
     monkeypatch.setattr(Config, "apply_logging_config", lambda self: None)
     app = Optolink2MqttApp()
     assert app.setup() == 0
-    app.optolink_interface = Mock()
+    app.optolink_interface = OptolinkInterface("/dev/null", False, 1, 1)
+    app.optolink_interface.protocol = Mock()
+    app.optolink_interface.protocol.get_total_errors.return_value = 0
+    app.optolink_interface.protocol.write_datapoint_ext.return_value = (
+        OptolinkVS2RxData(ErrorCode.Success, 0, bytearray())
+    )
     app.enhanced_mqtt_client = Mock()
     app.scheduler = Mock()
     return app
@@ -216,14 +226,16 @@ def send(app, payload: bytes) -> None:
 
 def test_write_changes_only_the_filtered_byte(monkeypatch, tmp_path):
     app = setup_app(monkeypatch, tmp_path)
-    app.optolink_interface.sample_register_rawdata.return_value = bytearray(MODES_BLOCK)
+    app.optolink_interface.protocol.read_datapoint_ext.return_value = OptolinkVS2RxData(
+        ErrorCode.Success, 0x2000, bytearray(MODES_BLOCK)
+    )
 
     send(app, b"Reduced")
 
-    (reg,) = app.optolink_interface.sample_register_rawdata.call_args.args
-    assert (reg.address, reg.length) == (0x2000, 3)
-    reg, raw = app.optolink_interface.write_register.call_args.args
-    assert reg.name == "mode_b"
+    protocol = app.optolink_interface.protocol
+    protocol.read_datapoint_ext.assert_called_once_with(0x2000, 3)
+    address, raw = protocol.write_datapoint_ext.call_args.args
+    assert address == 0x2000
     assert raw.hex() == "010607"
     # the register is read back, so every client sees the value actually written
     assert app.scheduler.enter.call_args.args[2] == app._sample_read_group
@@ -231,11 +243,13 @@ def test_write_changes_only_the_filtered_byte(monkeypatch, tmp_path):
 
 def test_write_is_skipped_if_the_read_fails(monkeypatch, tmp_path):
     app = setup_app(monkeypatch, tmp_path)
-    app.optolink_interface.sample_register_rawdata.return_value = None
+    app.optolink_interface.protocol.read_datapoint_ext.return_value = OptolinkVS2RxData(
+        ErrorCode.Timeout, 0x2000, bytearray()
+    )
 
     send(app, b"Reduced")
 
-    app.optolink_interface.write_register.assert_not_called()
+    app.optolink_interface.protocol.write_datapoint_ext.assert_not_called()
 
 
 def test_unknown_label_does_not_touch_the_device(monkeypatch, tmp_path):
@@ -243,5 +257,5 @@ def test_unknown_label_does_not_touch_the_device(monkeypatch, tmp_path):
 
     send(app, b"Turbo")
 
-    app.optolink_interface.sample_register_rawdata.assert_not_called()
-    app.optolink_interface.write_register.assert_not_called()
+    app.optolink_interface.protocol.read_datapoint_ext.assert_not_called()
+    app.optolink_interface.protocol.write_datapoint_ext.assert_not_called()

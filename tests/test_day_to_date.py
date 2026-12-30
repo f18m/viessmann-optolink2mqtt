@@ -18,6 +18,7 @@ from optolink2mqtt import read_register  # noqa: E402
 from optolink2mqtt.cli import parse_args  # noqa: E402
 from optolink2mqtt.config import Config  # noqa: E402
 from optolink2mqtt.optolink2mqtt_app import Optolink2MqttApp  # noqa: E402
+from optolink2mqtt.optolink_interface import OptolinkInterface  # noqa: E402
 from optolink2mqtt.optolinkvs2_protocol import (  # noqa: E402
     ErrorCode,
     OptolinkVS2RxData,
@@ -296,7 +297,12 @@ def setup_app(monkeypatch, tmp_path) -> Optolink2MqttApp:
     monkeypatch.setattr(Config, "apply_logging_config", lambda self: None)
     app = Optolink2MqttApp()
     assert app.setup() == 0
-    app.optolink_interface = Mock()
+    app.optolink_interface = OptolinkInterface("/dev/null", False, 1, 1)
+    app.optolink_interface.protocol = Mock()
+    app.optolink_interface.protocol.get_total_errors.return_value = 0
+    app.optolink_interface.protocol.write_datapoint_ext.return_value = (
+        OptolinkVS2RxData(ErrorCode.Success, 0, bytearray())
+    )
     app.enhanced_mqtt_client = Mock()
     app.scheduler = Mock()
     return app
@@ -320,27 +326,29 @@ def assert_read_back_scheduled(app) -> None:
 
 def test_write_reads_the_register_then_writes_it_whole(monkeypatch, tmp_path):
     app = setup_app(monkeypatch, tmp_path)
-    app.optolink_interface.sample_register_rawdata.return_value = bytearray(
-        REAL_HW_SAMPLE
+    app.optolink_interface.protocol.read_datapoint_ext.return_value = OptolinkVS2RxData(
+        ErrorCode.Success, 0xB100, bytearray(REAL_HW_SAMPLE)
     )
 
     send(app, "holiday_hk1_end", b"2027-01-31")
 
-    (reg,) = app.optolink_interface.sample_register_rawdata.call_args.args
-    assert (reg.address, reg.length) == (0xB100, 4)
-    reg, raw = app.optolink_interface.write_register.call_args.args
-    assert reg.name == "holiday_hk1_end"
+    protocol = app.optolink_interface.protocol
+    protocol.read_datapoint_ext.assert_called_once_with(0xB100, 4)
+    address, raw = protocol.write_datapoint_ext.call_args.args
+    assert address == 0xB100
     assert raw.hex() == "60517151"  # start unchanged, end = 20849 days
     assert_read_back_scheduled(app)
 
 
 def test_write_is_skipped_if_the_read_fails(monkeypatch, tmp_path):
     app = setup_app(monkeypatch, tmp_path)
-    app.optolink_interface.sample_register_rawdata.return_value = None
+    app.optolink_interface.protocol.read_datapoint_ext.return_value = OptolinkVS2RxData(
+        ErrorCode.Timeout, 0xB100, bytearray()
+    )
 
     send(app, "holiday_hk1_start", b"2027-02-01")
 
-    app.optolink_interface.write_register.assert_not_called()
+    app.optolink_interface.protocol.write_datapoint_ext.assert_not_called()
     assert_read_back_scheduled(app)
 
 
@@ -349,8 +357,8 @@ def test_invalid_payload_does_not_touch_the_device(monkeypatch, tmp_path):
 
     send(app, "holiday_hk1_start", b"not a date")
 
-    app.optolink_interface.sample_register_rawdata.assert_not_called()
-    app.optolink_interface.write_register.assert_not_called()
+    app.optolink_interface.protocol.read_datapoint_ext.assert_not_called()
+    app.optolink_interface.protocol.write_datapoint_ext.assert_not_called()
     assert_read_back_scheduled(app)
 
 
@@ -365,8 +373,8 @@ def test_full_register_write_does_not_read_first(monkeypatch, tmp_path):
         Mock(topic=reg.get_mqtt_command_topic(), payload=b"2027-01-14")
     )
 
-    app.optolink_interface.sample_register_rawdata.assert_not_called()
-    _, raw = app.optolink_interface.write_register.call_args.args
+    app.optolink_interface.protocol.read_datapoint_ext.assert_not_called()
+    _, raw = app.optolink_interface.protocol.write_datapoint_ext.call_args.args
     assert raw.hex() == "6051"
 
 

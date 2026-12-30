@@ -111,7 +111,7 @@ def make_client(monkeypatch):
         "optolink2mqtt.mqtt_client.paho.Client", Mock(return_value=paho_client)
     )
     client = MqttClient(
-        queue.Queue(), "test", False, "optolink2mqtt/test/", "", 0, False, 5, ""
+        queue.Queue(), "test", False, "optolink2mqtt/test/", 0, False, 5, ""
     )
     return client, paho_client
 

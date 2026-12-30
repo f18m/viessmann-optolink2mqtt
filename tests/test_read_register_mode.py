@@ -5,7 +5,6 @@ Tests for the CLI modes and the "read-register" mode.
 import errno
 import os
 import sys
-import threading
 from unittest.mock import Mock
 
 import pytest
@@ -15,12 +14,13 @@ THIS_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 SRC_DIR = os.path.realpath(THIS_SCRIPT_DIR + "/../src")
 sys.path.append(SRC_DIR)
 
+from fake_vs2_device import FakeVS2Device  # noqa: E402
+
 from optolink2mqtt import read_register  # noqa: E402
 from optolink2mqtt.cli import MODE_READ_REGISTER, MODE_RUN, parse_args  # noqa: E402
 from optolink2mqtt.optolink_interface import OptolinkInterface  # noqa: E402
 from optolink2mqtt.optolinkvs2_protocol import (  # noqa: E402
     ErrorCode,
-    OptolinkVS2Protocol,
     OptolinkVS2RxData,
 )
 
@@ -209,52 +209,11 @@ def test_report_of_a_failed_read_has_no_decoded_value():
 #
 
 
-class FakeVS2Device(threading.Thread):
-    """Answers the VS2 handshake and a Virtual_READ of a single register."""
-
-    def __init__(self, master_fd: int, data: bytes):
-        super().__init__(daemon=True)
-        self.fd = master_fd
-        self.data = data
-        self.stop = False
-
-    def run(self):
-        buf = b""
-        while not self.stop:
-            try:
-                buf += os.read(self.fd, 64)
-            except OSError:
-                return
-            while buf:
-                if buf[0] == 0x04:  # EOT
-                    os.write(self.fd, b"\x05")
-                    buf = buf[1:]
-                elif buf.startswith(b"\x16\x00\x00"):  # START_VS2
-                    os.write(self.fd, b"\x06")
-                    buf = buf[3:]
-                elif buf[0] == 0x41 and len(buf) >= 8:  # read request
-                    addr_hi, addr_lo = buf[4], buf[5]
-                    payload = (
-                        bytes([0x01, 0x01, addr_hi, addr_lo, len(self.data)])
-                        + self.data
-                    )
-                    telegram = bytes([0x41, len(payload)]) + payload
-                    telegram += bytes(
-                        [OptolinkVS2Protocol.calc_crc(telegram + b"\x00")]
-                    )
-                    os.write(self.fd, b"\x06" + telegram)
-                    buf = buf[8:]
-                elif buf[0] == 0x41:
-                    break  # wait for the rest of the telegram
-                else:
-                    buf = buf[1:]
-
-
 @pytest.fixture
 def fake_device():
     pty = pytest.importorskip("pty")
     master, slave = pty.openpty()
-    device = FakeVS2Device(master, b"\x2a\x01")
+    device = FakeVS2Device(master, {0x0800: b"\x2a\x01"})
     device.start()
     yield os.ttyname(slave)
     device.stop = True

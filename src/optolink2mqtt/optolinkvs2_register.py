@@ -164,6 +164,50 @@ class OptolinkVS2Register:
         if self.ha_discovery is not None:
             self.check_ha_discovery_validity()
 
+    @classmethod
+    def from_parameters(
+        cls,
+        address: int,
+        length: int,
+        signed: bool = False,
+        scale_factor: float = 1.0,
+        byte_filter: str | None = None,
+        type: str | None = None,
+        encoding: str = ENCODING_LITTLE_ENDIAN,
+        writable: bool = False,
+        device_timezone: tzinfo | None = None,
+    ) -> OptolinkVS2Register:
+        """
+        Builds a register that is not in the configuration file, to read or write it once.
+        When type is None, it is "float" if there is a scale factor and "int" otherwise.
+        Raises ValueError if the parameters do not describe a valid register.
+        """
+        if type is None:
+            type = cls.TYPE_FLOAT if scale_factor != 1.0 else cls.TYPE_INT
+        return cls(
+            {
+                "name": f"register_0x{address:04x}",
+                "register": {
+                    "address": address,
+                    "length": length,
+                    "type": type,
+                    "encoding": encoding,
+                    "signed": signed,
+                    "scale_factor": scale_factor,
+                    "enum": None,
+                    "writable": writable,
+                },
+                "processing": {
+                    "sampling_period_seconds": 60,
+                    "byte_filter": byte_filter,
+                    "formatter": None,
+                },
+                "ha_discovery": None,
+            },
+            mqtt_base_topic="",
+            device_timezone=device_timezone,
+        )
+
     def _sanitize_name(self, name: str) -> str:
         """
         Returns a sanitized version of the given name, suitable to be used as MQTT topic part
