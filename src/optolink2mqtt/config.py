@@ -438,6 +438,11 @@ class Config:
                     f"would be published on '{Config.get_response_topic(topic)}', which is the "
                     "topic of another command"
                 )
+            if topic == Config.get_ha_status_topic(self.config["mqtt"]["ha_discovery"]):
+                raise ValueError(
+                    f"Invalid 'mqtt.commands.{name}.topic' attribute in configuration file: "
+                    f"{topic!r} is the status topic of HomeAssistant"
+                )
 
     def _check_http_commands(self) -> None:
         """
@@ -447,16 +452,26 @@ class Config:
         if not paths:
             return
         for path, name in paths.items():
-            if not path.startswith("/") or any(c in path for c in "?# "):
+            # http.server collapses the leading slashes of the requests into one
+            if (
+                not path.startswith("/")
+                or path.startswith("//")
+                or any(c in path for c in "?# ")
+            ):
                 raise ValueError(
                     f"Invalid 'http.commands.{name}.path' attribute in configuration file: "
-                    f"{path!r} must start with '/' and contain no spaces, '?' or '#'"
+                    f"{path!r} must start with a single '/' and contain no spaces, '?' or '#'"
                 )
 
         token = self.config["http"]["auth_token"]
         if token is not None and token.strip() == "":
             # most likely a mistake: don't silently disable the authentication
             raise ValueError("The HTTP authentication token is empty")
+        if token is not None and token != token.strip():
+            # HTTP clients and servers drop them: no request could be authenticated
+            raise ValueError(
+                "The HTTP authentication token starts or ends with whitespace"
+            )
         if token is None and register_commands.WRITE_REGISTER in paths.values():
             logging.warning(
                 "Any HTTP client reaching this host can write any register of the device: "
@@ -480,6 +495,16 @@ class Config:
                 )
             ret[command[key]] = name
         return ret
+
+    @staticmethod
+    def get_ha_status_topic(ha_discovery_config: dict) -> str:
+        """
+        Returns the topic where HomeAssistant announces its status, given the
+        "mqtt.ha_discovery" section, or an empty string if the discovery is disabled.
+        """
+        if ha_discovery_config["enabled"]:
+            return ha_discovery_config["topic"] + "/status"
+        return ""
 
     @staticmethod
     def get_response_topic(command_topic: str) -> str:

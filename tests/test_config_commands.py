@@ -2,6 +2,7 @@
 Tests for the "mqtt.commands" and "http" configuration sections (GitHub issue #113).
 """
 
+import json
 import os
 import sys
 from unittest.mock import Mock
@@ -101,7 +102,20 @@ def test_invalid_topics_are_refused(tmp_path, read, write):
         load(tmp_path, mqtt=commands("topic", read, write))
 
 
-@pytest.mark.parametrize("read,write", [("/a", "/a"), ("a", "/b"), ("/a?b", "/b")])
+def test_home_assistant_status_topic_is_refused_only_with_discovery(tmp_path):
+    mqtt = commands("topic", "ha/status", "b") + (
+        "\n  ha_discovery: {enabled: ENABLED, topic: ha}"
+    )
+    with pytest.raises(ValueError, match="status topic of HomeAssistant"):
+        load(tmp_path, mqtt=mqtt.replace("ENABLED", "true"))
+    assert "ha/status" in load(
+        tmp_path, mqtt=mqtt.replace("ENABLED", "false")
+    ).get_enabled_commands("mqtt")
+
+
+@pytest.mark.parametrize(
+    "read,write", [("/a", "/a"), ("a", "/b"), ("/a?b", "/b"), ("//a", "/b")]
+)
 def test_invalid_paths_are_refused(tmp_path, read, write):
     with pytest.raises(ValueError, match="http.commands"):
         load(tmp_path, http="http:\n" + commands("path", read, write))
@@ -133,6 +147,13 @@ def test_empty_auth_token_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("HTTP_AUTH_TOKEN", "")
     with pytest.raises(ValueError, match="token is empty"):
         load(tmp_path, http=HTTP_WRITE.format(extra=""))
+
+
+@pytest.mark.parametrize("token", [" secret", "secret ", "secret\t"])
+def test_auth_token_with_surrounding_whitespace_is_refused(tmp_path, token):
+    http = HTTP_WRITE.format(extra=f", auth_token: {json.dumps(token)}")
+    with pytest.raises(ValueError, match="whitespace"):
+        load(tmp_path, http=http)
 
 
 def test_http_writes_without_token_log_a_warning(tmp_path, caplog):

@@ -22,7 +22,7 @@ sys.path.append(SRC_DIR)
 from fake_vs2_device import FakeVS2Device  # noqa: E402
 
 from optolink2mqtt.config import Config  # noqa: E402
-from optolink2mqtt.http_server import HttpCommandServer  # noqa: E402
+from optolink2mqtt.http_server import HttpCommandServer, _RequestHandler  # noqa: E402
 from optolink2mqtt.optolink2mqtt_app import Optolink2MqttApp  # noqa: E402
 
 READ_PATH = "/api/read_register"
@@ -138,6 +138,54 @@ def test_right_token_is_accepted(make_server):
     server = make_server(auth_token="secret")
     headers = {"Authorization": "Bearer secret"}
     assert request(server.server_port, headers=headers)[0] == 200
+
+
+def test_non_ascii_token_is_accepted(make_server):
+    # the last byte of "à" in UTF-8 is a non-breaking space in latin-1
+    server = make_server(auth_token="segretà")
+    headers = {"Authorization": "Bearer segretà".encode("utf-8")}
+    assert request(server.server_port, headers=headers)[0] == 200
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        b"",  # slow request line
+        b"POST /api/read_register HTTP/1.0\r\nX: ",  # slow header
+        b"POST /api/read_register HTTP/1.0\r\nContent-Length: 4000\r\n\r\n",  # slow body
+    ],
+)
+def test_slow_request_is_closed_at_the_deadline(make_server, monkeypatch, start):
+    monkeypatch.setattr(_RequestHandler, "timeout", 0.5)
+    server = make_server()
+    begin = time.monotonic()
+    with socket.create_connection(("127.0.0.1", server.server_port)) as s:
+        s.sendall(start)
+        s.settimeout(0.05)
+        closed = False
+        # keep sending bytes, more often than the timeout
+        while not closed and time.monotonic() < begin + 10:
+            try:
+                s.sendall(b"a")
+                closed = s.recv(100) == b""
+            except socket.timeout:
+                pass
+            except OSError:
+                closed = True
+    assert closed
+    assert 0.4 < time.monotonic() - begin < 5
+    server.run_command.assert_not_called()
+
+
+def test_command_may_run_longer_than_the_request_deadline(make_server, monkeypatch):
+    monkeypatch.setattr(_RequestHandler, "timeout", 0.3)
+
+    def run_command(name, payload):
+        time.sleep(0.6)
+        return {"success": True}
+
+    server = make_server(run_command)
+    assert request(server.server_port)[0] == 200
 
 
 def test_excess_connections_are_closed_and_slots_are_released(make_server):

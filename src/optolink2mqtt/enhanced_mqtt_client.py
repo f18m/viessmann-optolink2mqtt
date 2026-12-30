@@ -25,6 +25,7 @@ import queue
 from collections.abc import Iterable
 from typing import Any
 
+from .config import Config
 from .mqtt_client import MqttClient
 from .optolinkvs2_register import OptolinkVS2Register
 
@@ -56,7 +57,7 @@ class EnhancedMqttClient:
             qos,
             retain,
             reconnect_period_sec,
-            self._get_ha_status_topic(ha_discovery_config),
+            Config.get_ha_status_topic(ha_discovery_config),
         )
         self.enabled = ha_discovery_config["enabled"]
         self.discovery_topic = ha_discovery_config["topic"]
@@ -66,13 +67,6 @@ class EnhancedMqttClient:
         self.last_discovery_connection_id = MqttClient.CONN_ID_INVALID
         self._last_connection_status = None
         self._last_connection_status_connection_id = MqttClient.CONN_ID_INVALID
-
-    @staticmethod
-    def _get_ha_status_topic(ha_discovery_config: dict[str, Any]) -> str:
-        """Return the HomeAssistant status topic, or an empty string when disabled."""
-        if ha_discovery_config["enabled"]:
-            return ha_discovery_config["topic"] + "/status"
-        return ""
 
     def connect(
         self,

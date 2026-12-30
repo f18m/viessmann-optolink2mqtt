@@ -20,11 +20,13 @@ limitations under the License.
 from __future__ import annotations
 
 import hmac
+import io
 import json
 import logging
 import socket
 import socketserver
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
@@ -50,16 +52,50 @@ class _RequestRefused(Exception):
         self.headers = headers
 
 
+class _DeadlineReader(io.RawIOBase):
+    """
+    Reads from a socket until a deadline. The timeout of the socket alone restarts at each
+    received byte, so a slow client could keep its connection open forever.
+    """
+
+    def __init__(self, sock: socket.socket, timeout_sec: float) -> None:
+        super().__init__()
+        self._sock = sock
+        self._deadline = time.monotonic() + timeout_sec
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        remaining_sec = self._deadline - time.monotonic()
+        if remaining_sec <= 0:
+            raise socket.timeout("the request was not received in time")
+        previous_timeout_sec = self._sock.gettimeout()
+        self._sock.settimeout(remaining_sec)
+        try:
+            return self._sock.recv_into(buffer)
+        finally:
+            # the response has its own time
+            self._sock.settimeout(previous_timeout_sec)
+
+
 class _RequestHandler(BaseHTTPRequestHandler):
     """Handles a single HTTP request, on its own thread."""
 
     server: HttpCommandServer
 
-    # seconds a client can stay silent before its connection is closed
+    # seconds a client has to send its whole request, and then to receive the response,
+    # before its connection is closed
     timeout = 10
 
     server_version = "optolink2mqtt"
     sys_version = ""
+
+    def setup(self) -> None:
+        super().setup()
+        # each connection carries a single request (HTTP/1.0)
+        self.rfile.close()
+        self.rfile = io.BufferedReader(_DeadlineReader(self.connection, self.timeout))
 
     def _handle(self) -> None:
         try:
@@ -126,7 +162,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         scheme, _, credentials = self.headers.get("Authorization", "").partition(" ")
         # http.server decodes the headers as latin-1; compare in constant time
         if scheme.lower() != "bearer" or not hmac.compare_digest(
-            credentials.strip().encode("latin-1", errors="replace"),
+            credentials.strip(" \t").encode("latin-1", errors="replace"),
             token.encode("utf-8"),
         ):
             raise _RequestRefused(

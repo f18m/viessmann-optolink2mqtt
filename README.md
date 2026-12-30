@@ -441,7 +441,7 @@ A request is a JSON object, the same for MQTT and HTTP:
 
 ### Responses
 
-A successful read returns the raw bytes and the decoded value:
+A successful read returns the raw bytes and the decoded value, which is `null` if the bytes are not valid for the requested `type` or `scale_factor`:
 
 ```json
 {"success": true, "command": "read_register", "request_id": "42", "address": "0x0800", "length": 2, "raw": "2a01", "value": 29.8}

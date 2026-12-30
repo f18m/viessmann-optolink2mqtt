@@ -26,6 +26,7 @@ from typing import Dict, Any
 # import hashlib
 import json
 import logging
+import math
 import re
 
 from jinja2 import StrictUndefined, TemplateError, meta
@@ -448,20 +449,30 @@ class OptolinkVS2Register:
             maxpossible_value = int.from_bytes(
                 [0xFF] * self.value_length, byteorder="little", signed=False
             )
-            if val > maxpossible_value * 0.9:
+            # integers only: a long register does not fit a float
+            if val * 10 > maxpossible_value * 9:
                 logging.warning(
                     f"Register '{self.name}' read value {rawdata.hex()} is suspiciously close to the max possible value {maxpossible_value} for a {self.value_length}-long value, which might indicate a SIGNED value was read in a register declared as UNSIGNED. Did you forget to declare this register as SIGNED?"
                 )
         return val
 
-    def _get_float_from_rawdata(self, rawdata: bytearray) -> float:
+    def _get_float_from_rawdata(self, rawdata: bytearray) -> float | None:
         """
         Decodes the register as an integer multiplied by the scale factor.
+        Returns None if the result is too large for a float.
         """
-        return round(
-            self._get_int_from_rawdata(rawdata) * self.scale_factor,
-            OptolinkVS2Register.MAX_DECIMALS,
-        )
+        try:
+            val = self._get_int_from_rawdata(rawdata) * self.scale_factor
+            finite = math.isfinite(val)
+        except OverflowError:
+            finite = False
+        if not finite:
+            logging.error(
+                f"Register '{self.name}' read value {bytes(rawdata).hex()} is too large once "
+                f"multiplied by the scale factor {self.scale_factor}"
+            )
+            return None
+        return round(val, OptolinkVS2Register.MAX_DECIMALS)
 
     def _get_enum_from_rawdata(self, rawdata: bytearray) -> str:
         """
@@ -492,7 +503,14 @@ class OptolinkVS2Register:
         if self.device_timezone is not None:
             aware = naive.replace(tzinfo=self.device_timezone)
         else:
-            aware = naive.astimezone()  # interpret as host local time
+            try:
+                aware = naive.astimezone()  # interpret as host local time
+            except (ValueError, OverflowError, OSError) as e:
+                logging.error(
+                    f"Register '{self.name}' read value {bytes(rawdata).hex()} cannot be "
+                    f"converted to the host timezone: {e}"
+                )
+                return None
         return aware.isoformat()
 
     def _get_day_to_date_from_rawdata(self, rawdata: bytearray) -> str:
@@ -572,8 +590,16 @@ class OptolinkVS2Register:
             )
             return None
         if dt.tzinfo is not None:
-            # astimezone(None) converts to the host local timezone
-            dt = dt.astimezone(self.device_timezone).replace(tzinfo=None)
+            # astimezone(None) converts to the host local timezone; it fails close to
+            # the first and last years supported by datetime
+            try:
+                dt = dt.astimezone(self.device_timezone).replace(tzinfo=None)
+            except (ValueError, OverflowError, OSError) as e:
+                logging.error(
+                    f"Invalid value '{str_value}' for register '{self.name}': it cannot be "
+                    f"converted to the device timezone: {e}"
+                )
+                return None
         return datetime_bcd.encode(dt.replace(microsecond=0))
 
     def _get_rawdata_from_day_to_date(self, str_value: str) -> bytearray | None:

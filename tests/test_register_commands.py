@@ -22,6 +22,7 @@ sys.path.append(SRC_DIR)
 from optolink2mqtt.optolink2mqtt_app import Optolink2MqttApp  # noqa: E402
 from optolink2mqtt.optolink_interface import OptolinkInterface  # noqa: E402
 from optolink2mqtt.optolinkvs2_protocol import (  # noqa: E402
+    MAX_DATA_LEN,
     ErrorCode,
     OptolinkVS2RxData,
 )
@@ -177,6 +178,17 @@ def test_write_of_an_invalid_value_is_refused(value):
         parse(WRITE_REGISTER, {"address": 0x2000, "length": 2, "value": value})
 
 
+@pytest.mark.parametrize("tz", [timezone.utc, None])
+@pytest.mark.parametrize(
+    "value", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"]
+)
+def test_write_of_a_date_time_overflowing_the_timezone_conversion(value, tz):
+    request = {"address": 1, "length": 8, "type": "datetime_bcd", "value": value}
+    with pytest.raises(CommandError) as e:
+        RegisterCommand.parse(WRITE_REGISTER, json.dumps(request).encode(), tz)
+    assert e.value.code == "invalid_request"
+
+
 def test_write_without_value_is_refused():
     with pytest.raises(CommandError, match="value"):
         parse(WRITE_REGISTER, {"address": 0x2000, "length": 2})
@@ -262,6 +274,24 @@ def test_read_returning_the_wrong_number_of_bytes_is_an_error():
     command = parse(READ_REGISTER, {"address": 0x0800, "length": 2})
     with pytest.raises(CommandError, match="1 bytes"):
         command.execute(make_interface(read=b"\x01"))
+
+
+@pytest.mark.parametrize("length", [127, 128, MAX_DATA_LEN])
+@pytest.mark.parametrize("byte", [0x00, 0xFF])
+def test_read_of_a_long_register(length, byte):
+    data = bytes([byte] * length)
+    command = parse(READ_REGISTER, {"address": 1, "length": length})
+    response = command.execute(make_interface(read=data))
+    assert response["value"] == int.from_bytes(data, "little")
+
+
+@pytest.mark.parametrize("length,scale", [(2, 1e308), (MAX_DATA_LEN, 0.1)])
+def test_read_of_a_value_too_large_for_a_float(length, scale):
+    data = b"\xff" * length
+    request = {"address": 1, "length": length, "scale_factor": scale}
+    response = parse(READ_REGISTER, request).execute(make_interface(read=data))
+    assert (response["raw"], response["value"]) == (data.hex(), None)
+    json.dumps(response, allow_nan=False)  # valid JSON
 
 
 def test_command_while_disconnected():
@@ -445,3 +475,25 @@ def test_serial_failure_of_a_command_during_the_mqtt_wait_does_not_stop_the_app(
     assert app._main_loop() == 0
     assert len(core_loops) == 2
     assert responses(app)[0][1]["error"]["code"] == "device_error"
+
+
+def test_serial_failure_of_a_command_reconnects_the_optolink():
+    app = make_app()
+    app.optolink_interface.protocol.read_datapoint_ext.side_effect = (
+        serial.SerialException("unplugged")
+    )
+    app.optolink_interface.connect = Mock()
+    app.optolink_interface.handle_serial_error = Mock(return_value=None)
+    app.message_queue.put(message(READ_TOPIC, {"address": 1, "length": 1}))
+    # the reconnection timeout expired: the app exits
+    assert app._main_loop() == 1
+    app.optolink_interface.handle_serial_error.assert_called_once()
+    assert responses(app)[0][1]["error"]["code"] == "device_error"
+
+
+def test_serial_port_that_cannot_be_opened_follows_the_optolink_policy():
+    app = make_app()
+    app.optolink_interface.connect = Mock(side_effect=serial.SerialException("absent"))
+    app.optolink_interface.handle_serial_error = Mock(side_effect=[0.01, 0.01, None])
+    assert app._main_loop() == 1
+    assert app.optolink_interface.connect.call_count == 3

@@ -782,15 +782,8 @@ class Optolink2MqttApp:
                 # run till an exception is thrown:
                 self._core_loop()
 
-            # try to recover from NETWORK exceptions:
-            except socket.error as e:
-                reconn_period_sec = self.config.config["mqtt"]["reconnect_period_sec"]
-                logging.error(
-                    f"socket/network error caught: {e}, sleeping for {reconn_period_sec} sec..."
-                )
-                retry_delay_sec = reconn_period_sec
-
-            # try to recover from SERIAL/OPTOLINK exceptions:
+            # try to recover from SERIAL/OPTOLINK exceptions; this must come first, since
+            # serial.SerialException is an OSError, like socket.error:
             except (
                 OptolinkConnectionFailed,
                 OptolinkReinitializationRequired,
@@ -811,6 +804,14 @@ class Optolink2MqttApp:
                 # ask for a new optolink connection on the next loop iteration
                 retry_delay_sec = reconnect_delay_sec
                 new_optolink_conn_required = True
+
+            # try to recover from NETWORK exceptions:
+            except socket.error as e:
+                reconn_period_sec = self.config.config["mqtt"]["reconnect_period_sec"]
+                logging.error(
+                    f"socket/network error caught: {e}, sleeping for {reconn_period_sec} sec..."
+                )
+                retry_delay_sec = reconn_period_sec
 
             except KeyboardInterrupt:
                 logging.warning("KeyboardInterrupt caught, exiting")
