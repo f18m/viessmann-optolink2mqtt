@@ -23,6 +23,10 @@ services:
       - 'c 188:* rwm'
       # uncomment for adapters named /dev/ttyACM* (device major number 166)
       #- 'c 166:* rwm'
+    # uncomment to reach the HTTP API, if enabled; it also needs 'http.host: 0.0.0.0' in
+    # optolink2mqtt.yaml. Replace 127.0.0.1 to accept connections from other computers.
+    #ports:
+    #  - 127.0.0.1:8080:8080
     # Simpler alternative: map only the adapter, without the /dev volume and the
     # device_cgroup_rules above, and set optolink.serial_port to /dev/ttyUSB0.
     # If the adapter is re-enumerated, the container then recovers only when it

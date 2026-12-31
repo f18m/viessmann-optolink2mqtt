@@ -23,7 +23,7 @@ from typing import Optional
 
 import serial
 
-from .optolinkvs2_protocol import OptolinkVS2Protocol, OptolinkVS2RxData
+from .optolinkvs2_protocol import ErrorCode, OptolinkVS2Protocol, OptolinkVS2RxData
 from .optolinkvs2_register import OptolinkVS2Register
 
 
@@ -215,20 +215,44 @@ class OptolinkInterface:
             return None
         return rx_data.data
 
-    def write_register(self, reg: OptolinkVS2Register, raw_data: bytes) -> bool:
+    def write_register_rawdata(
+        self, reg: OptolinkVS2Register, value_rawdata: bytes
+    ) -> OptolinkVS2RxData:
         """
-        Writes raw bytes to a register. Returns True on success.
+        Writes the raw data of a value, as returned by reg.get_rawdata_from_value(), and
+        returns the received telegram, successful or not.
+        A value occupying only part of the register (byte_filter) is written with a
+        read-modify-write, to preserve the other bytes; if the read fails, nothing is
+        written and the telegram of the read is returned.
         """
 
-        rx_data = self.protocol.write_datapoint_ext(reg.address, raw_data)
-        if rx_data.is_successful():
-            self._track_result(rx_data)
-            return True
-        logging.error(
-            f"Failed to write register '{reg.name}' (addr=0x{reg.address:04x}): error code {int(rx_data.receive_code)} ({rx_data.receive_code.name})"
-        )
+        current_rawdata = None
+        if reg.writes_part_of_register():
+            rx_data = self.read_register_rawdata(reg)
+            if not rx_data.is_successful():
+                return rx_data
+            current_rawdata = rx_data.data
+        rawdata = reg.merge_value_into_rawdata(value_rawdata, current_rawdata)
+        if rawdata is None:
+            # the device returned a different number of bytes than requested
+            return OptolinkVS2RxData(ErrorCode.LengthError, reg.address, bytearray())
+
+        rx_data = self.protocol.write_datapoint_ext(reg.address, rawdata)
+        if not rx_data.is_successful():
+            logging.error(
+                f"Failed to write register '{reg.name}' (addr=0x{reg.address:04x}): error code {int(rx_data.receive_code)} ({rx_data.receive_code.name})"
+            )
+        return rx_data
+
+    def write_register(self, reg: OptolinkVS2Register, value_rawdata: bytes) -> bool:
+        """
+        Like write_register_rawdata(), but returns True on success, and the result is
+        counted towards the consecutive failures.
+        """
+
+        rx_data = self.write_register_rawdata(reg, value_rawdata)
         self._track_result(rx_data)
-        return False
+        return rx_data.is_successful()
 
     def get_total_rx_frames(self) -> int:
         return self.protocol.get_total_rx_frames() if self.protocol else 0

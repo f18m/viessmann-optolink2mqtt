@@ -89,9 +89,19 @@ mqtt:
   # according to your optolink2mqtt scheduling rules.
   reconnect_period_sec: 5
 
-  # request: name of the topic that optolink2mqtt will subscribe to, and where it will wait for information requests;
-  # FIXME: this feature is not yet implemented !! If you need it please open an issue on GitHub !!
-  request_topic: "optolink2mqtt/request/"
+  # commands: read or write ANY register of the device, even if missing from "registers_poll_list",
+  # by publishing a JSON request on a topic; the JSON response is published on '<topic>/response'.
+  # See "Reading and writing registers over MQTT and HTTP" in the README for their format.
+  commands:
+    read_register:
+      enabled: false
+      topic: "optolink2mqtt/read_register"
+    # WARNING: write_register is not limited by the "writable" key of the registers, nor by the
+    # "min" and "max" of their "ha_discovery" section: a wrong value can change how the heating
+    # system behaves. Any client allowed to publish on the topic can use it.
+    write_register:
+      enabled: false
+      topic: "optolink2mqtt/write_register"
 
   ha_discovery:
     # ha_discovery.enabled: if set to true, optolink2mqtt will publish a "homeassistant" MQTT discovery topic
@@ -106,6 +116,27 @@ mqtt:
     # ha_discovery.device_name: the name of the device grouping all sensors published to HomeAssistant;
     # it defaults to the <hostname> of the computer
     device_name: "Vitocal"  # or Vitodens, etc
+
+# http: the same commands of "mqtt.commands", as HTTP POST requests with a JSON body.
+# The HTTP server is started only if at least one command is enabled.
+http:
+  # host: address to listen on. The default accepts only connections from this computer; use
+  # "0.0.0.0" to accept them from the network, which is also needed in Docker.
+  host: 127.0.0.1
+  port: 8080
+  # auth_token: if set, requests must carry the header 'Authorization: Bearer <auth_token>'.
+  # It can also be set with the environment variable HTTP_AUTH_TOKEN, or with a file named by
+  # HTTP_AUTH_TOKEN_FILE. Recommended if write_register is enabled.
+  # NOTE: requests are not encrypted; use a reverse proxy if you need HTTPS.
+  #auth_token:
+  commands:
+    read_register:
+      enabled: false
+      path: "/api/read_register"
+    # WARNING: see mqtt.commands.write_register
+    write_register:
+      enabled: false
+      path: "/api/write_register"
 
 # this is the core of config, defininig which registers should be read by optolink2mqtt, how frequently and
 # how they should be published to MQTT

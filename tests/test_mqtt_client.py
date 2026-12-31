@@ -23,7 +23,6 @@ def test_rejected_connection_does_not_publish_or_subscribe(caplog, monkeypatch):
         "test-client",
         False,
         "optolink2mqtt/test/",
-        "optolink2mqtt/request/",
         0,
         False,
         5,

@@ -4,6 +4,7 @@ config_version: int(required=False, min=1) # defaults to 1; see Config.CONFIG_VE
 logging: include('logging',required=False)
 optolink: include('optolink',required=True)
 mqtt: include('mqtt',required=True)
+http: include('http',required=False)
 registers_poll_list: list(include('register_definition'))
 
 ---
@@ -25,9 +26,10 @@ mqtt:
   qos: int(required=False, min=0, max=2)
   retain: bool(required=False)
   reconnect_period_sec: int(required=False)
-  request_topic: str(required=False)
+  request_topic: str(required=False) # deprecated and ignored: replaced by "commands"
   publish_topic_prefix: str(required=False)
   ha_discovery: include('mqtt_ha_discovery',required=False)
+  commands: include('mqtt_commands',required=False)
 ---
 mqtt_ha_discovery:
   enabled: bool(required=False)
@@ -43,6 +45,28 @@ mqtt_broker:
   ca_certs: str(required=False)
   certfile: str(required=False)
   keyfile: str(required=False)
+---
+mqtt_commands:
+  read_register: include('mqtt_command',required=False)
+  write_register: include('mqtt_command',required=False)
+---
+mqtt_command:
+  enabled: bool(required=False) # defaults to false
+  topic: str(required=False) # defaults to optolink2mqtt/<command name>
+---
+http:
+  host: str(required=False) # defaults to 127.0.0.1
+  port: int(required=False, min=1, max=65535) # defaults to 8080
+  auth_token: str(required=False) # defaults to no authentication
+  commands: include('http_commands',required=False)
+---
+http_commands:
+  read_register: include('http_command',required=False)
+  write_register: include('http_command',required=False)
+---
+http_command:
+  enabled: bool(required=False) # defaults to false
+  path: str(required=False) # defaults to /api/<command name>
 ---
 register_definition:
   name: str()

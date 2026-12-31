@@ -25,6 +25,7 @@ import queue
 from collections.abc import Iterable
 from typing import Any
 
+from .config import Config
 from .mqtt_client import MqttClient
 from .optolinkvs2_register import OptolinkVS2Register
 
@@ -41,7 +42,6 @@ class EnhancedMqttClient:
         client_id: str,
         clean_session: bool,
         topic_prefix: str,
-        request_topic: str,
         qos: int,
         retain: bool,
         reconnect_period_sec: float,
@@ -54,11 +54,10 @@ class EnhancedMqttClient:
             client_id,
             clean_session,
             topic_prefix,
-            request_topic,
             qos,
             retain,
             reconnect_period_sec,
-            self._get_ha_status_topic(ha_discovery_config),
+            Config.get_ha_status_topic(ha_discovery_config),
         )
         self.enabled = ha_discovery_config["enabled"]
         self.discovery_topic = ha_discovery_config["topic"]
@@ -68,13 +67,6 @@ class EnhancedMqttClient:
         self.last_discovery_connection_id = MqttClient.CONN_ID_INVALID
         self._last_connection_status = None
         self._last_connection_status_connection_id = MqttClient.CONN_ID_INVALID
-
-    @staticmethod
-    def _get_ha_status_topic(ha_discovery_config: dict[str, Any]) -> str:
-        """Return the HomeAssistant status topic, or an empty string when disabled."""
-        if ha_discovery_config["enabled"]:
-            return ha_discovery_config["topic"] + "/status"
-        return ""
 
     def connect(
         self,
@@ -98,8 +90,8 @@ class EnhancedMqttClient:
             keyfile=keyfile,
         )
 
-    def publish(self, topic: str, payload: str) -> None:
-        self._mqtt_client.publish(topic, payload)
+    def publish(self, topic: str, payload: str, retain: bool | None = None) -> None:
+        self._mqtt_client.publish(topic, payload, retain)
 
     def publish_retained(self, topic: str, payload: str) -> None:
         self._mqtt_client.publish_retained(topic, payload)

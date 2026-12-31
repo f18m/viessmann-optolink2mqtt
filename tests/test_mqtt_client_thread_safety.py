@@ -22,7 +22,6 @@ def make_client(monkeypatch):
         "test",
         False,
         "optolink2mqtt/test/",
-        "",
         0,
         False,
         5,

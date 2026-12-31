@@ -32,9 +32,7 @@ def test_mqtt_stats_before_any_publish(monkeypatch):
     monkeypatch.setattr(
         "optolink2mqtt.mqtt_client.paho.Client", Mock(return_value=Mock())
     )
-    client = MqttClient(
-        queue.Queue(), "test-client", False, "prefix/", "", 0, False, 5, ""
-    )
+    client = MqttClient(queue.Queue(), "test-client", False, "prefix/", 0, False, 5, "")
 
     assert "0.0% of 0 successful MQTT published msgs" in (
         client.get_human_friendly_stats()

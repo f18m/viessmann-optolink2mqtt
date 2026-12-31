@@ -42,6 +42,7 @@ This project connects a [Viessmann](https://en.wikipedia.org/wiki/Viessmann) dev
   - [Configuration version](#configuration-version)
 - [How to discover register addresses/length/encoding](#how-to-discover-register-addresseslengthencoding)
 - [Reading a single register with `read-register`](#reading-a-single-register-with-read-register)
+- [Reading and writing registers over MQTT and HTTP](#register-commands)
 - [Serial port naming](#serial-port-naming)
 - [Home Assistant integration](#home-assistant-integration)
 - [Labelling the hardware](#labelling-the-hardware)
@@ -82,6 +83,7 @@ This project is designed to be:
 - reliable and ready to run 24/7, with robust error handling, automatic reconnection to the MQTT broker, and serial-port recovery after transient failures
 - easy to configure through a single YAML file for all device parameters and metadata
 - capable of both reading values from the heating system and writing writable registers such as heating modes or target temperatures
+- open to exploration: any register can be read or written on demand, over MQTT or an HTTP API, while the polling goes on
 - Home Assistant friendly, with MQTT discovery support to make entities appear automatically in Home Assistant
 - straightforward to install via PyPI or Docker, with simple upgrade paths
 
@@ -376,7 +378,7 @@ The output shows:
 - other ways to read the same bytes (signed/unsigned, little/big endian, scaled by 0.1 and 0.01, ASCII), which help you guess the format;
 - a `registers_poll_list` snippet you can paste into the configuration file.
 
-Only one program at a time can talk over the Optolink interface. `read-register` refuses to start, with exit code 5, if the serial port is already in use, for example by an `optolink2mqtt run` instance. Stop that instance first (e.g. `docker stop optolink2mqtt`) and restart it when you are done.
+Only one program at a time can talk over the Optolink interface. `read-register` refuses to start, with exit code 5, if the serial port is already in use, for example by an `optolink2mqtt run` instance. Stop that instance first (e.g. `docker stop optolink2mqtt`) and restart it when you are done, or [send it the request over MQTT or HTTP](#register-commands) instead.
 
 With Docker, run the mode in a temporary container:
 
@@ -387,6 +389,107 @@ docker run --rm --device=/dev/ttyUSB0 \
 ```
 
 `read-register` exits with code 0 if the read succeeded. It exits with 2 if the configuration file cannot be loaded, 4 if the register arguments are invalid, 5 if the serial port is busy, 6 if the Optolink connection cannot be set up, and 7 if the read failed.
+
+
+<a id="register-commands"></a>
+
+## Reading and writing registers over MQTT and HTTP
+
+A running `optolink2mqtt` keeps the serial port busy, but it can read and write registers on your behalf, including those missing from `registers_poll_list`. There are two commands, `read_register` and `write_register`, each available over MQTT and over HTTP. They are all disabled by default; enable the ones you need:
+
+```yaml
+mqtt:
+  commands:
+    read_register:
+      enabled: true
+      topic: "optolink2mqtt/read_register"    # default
+    write_register:
+      enabled: false
+      topic: "optolink2mqtt/write_register"   # default
+
+http:
+  host: 127.0.0.1  # default; 0.0.0.0 accepts connections from the network
+  port: 8080       # default
+  auth_token: "a long random string"
+  commands:
+    read_register:
+      enabled: true
+      path: "/api/read_register"              # default
+    write_register:
+      enabled: false
+      path: "/api/write_register"             # default
+```
+
+> [!WARNING]
+> `write_register` can write **any** register: the `writable` key and the `min`/`max` limits of `registers_poll_list` don't apply to it. A wrong value can change how your heating system behaves. Enable it only if every client that can reach the MQTT topic or the HTTP port is trusted.
+
+### Requests
+
+A request is a JSON object, the same for MQTT and HTTP:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `address` | register address: a string such as `"0x0800"`, or an integer | (required) |
+| `length` | number of bytes of the register | (required) |
+| `value` | value to write, a number or a string (only for `write_register`) | (required) |
+| `signed` | `true` or `false` | `false` |
+| `scale_factor` | factor the integer is multiplied by, e.g. `0.1` | `1.0` |
+| `byte_filter` | use only bytes `b:<start>:<end>` (both inclusive); a write keeps the other bytes | none |
+| `type` | `int`, `float`, `datetime_bcd` or `day_to_date`, see [Register types](#register-types) | `float` with a `scale_factor`, otherwise `int` |
+| `encoding` | `little_endian` or `big_endian` | `little_endian` |
+| `request_id` | a string or an integer, copied to the response | none |
+
+### Responses
+
+A successful read returns the raw bytes and the decoded value, which is `null` if the bytes are not valid for the requested `type` or `scale_factor`:
+
+```json
+{"success": true, "command": "read_register", "request_id": "42", "address": "0x0800", "length": 2, "raw": "2a01", "value": 29.8}
+```
+
+The response to a write has no `raw` and `value`: `success` means that the device acknowledged the write. The entries of `registers_poll_list` holding the written bytes are read again and published right away.
+
+A failure returns an error:
+
+```json
+{"success": false, "command": "read_register", "request_id": "42", "error": {"code": "device_error", "message": "read_register failed on register 0x1234 with length 2: ErrorMessage"}}
+```
+
+| `error.code` | Meaning | HTTP status |
+|---|---|---|
+| `invalid_request` | the request is not valid | 400 (or another 4xx, e.g. 401 for a wrong token) |
+| `device_error` | the device refused the request, e.g. because it has no such register, or did not answer | 502 |
+| `optolink_disconnected` | the Optolink connection is down, retry later | 503 |
+| `busy` | too many pending requests (HTTP only) | 503 |
+| `timeout` | no result within 30 seconds (HTTP only) | 504 |
+
+### Over MQTT
+
+Publish the request on the topic of the command; the response is published on the same topic followed by `/response`. All clients share that topic, so use `request_id` to recognize your response:
+
+```sh
+mosquitto_sub -t optolink2mqtt/read_register/response &
+mosquitto_pub -t optolink2mqtt/read_register \
+    -m '{"address": "0x0800", "length": 2, "signed": true, "scale_factor": 0.1, "request_id": "42"}'
+```
+
+Retained requests are ignored, since the broker would send them again at every reconnection. If several `optolink2mqtt` instances use the same broker, give each one its own topics.
+
+### Over HTTP
+
+Send the request as the body of a `POST`, with the `application/json` content type:
+
+```sh
+curl -X POST http://127.0.0.1:8080/api/read_register \
+    -H "Authorization: Bearer <your token>" -H "Content-Type: application/json" \
+    -d '{"address": "0x0800", "length": 2, "signed": true, "scale_factor": 0.1}'
+```
+
+The `Authorization` header is needed only if `http.auth_token` is set. The token can also come from the `HTTP_AUTH_TOKEN` environment variable, or from the file named by `HTTP_AUTH_TOKEN_FILE`; both override the YAML configuration. The API has no TLS support: use a reverse proxy if you need HTTPS.
+
+With Docker, set `http.host: 0.0.0.0` and publish the port, e.g. with `-p 127.0.0.1:8080:8080`.
+
+`optolink2mqtt` exits with code 8 at startup if it cannot listen on the configured address and port.
 
 
 <a id="serial-port-naming"></a>

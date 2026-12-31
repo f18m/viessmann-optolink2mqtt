@@ -3,8 +3,6 @@ import queue
 import sys
 from unittest.mock import Mock
 
-import pytest
-
 THIS_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 SRC_DIR = os.path.realpath(THIS_SCRIPT_DIR + "/../src")
 sys.path.append(SRC_DIR)
@@ -15,7 +13,7 @@ HA_STATUS_TOPIC = "homeassistant/status"
 COMMAND_TOPIC = "optolink2mqtt/test/dhw_temperature_set/set"
 
 
-def make_client(monkeypatch, request_topic, ha_status_topic=HA_STATUS_TOPIC):
+def make_client(monkeypatch, ha_status_topic=HA_STATUS_TOPIC):
     monkeypatch.setattr(
         "optolink2mqtt.mqtt_client.paho.Client", Mock(return_value=Mock())
     )
@@ -25,7 +23,6 @@ def make_client(monkeypatch, request_topic, ha_status_topic=HA_STATUS_TOPIC):
         "test-client",
         False,
         "optolink2mqtt/test/",
-        request_topic,
         0,
         False,
         5,
@@ -34,9 +31,8 @@ def make_client(monkeypatch, request_topic, ha_status_topic=HA_STATUS_TOPIC):
     return client, message_queue
 
 
-@pytest.mark.parametrize("request_topic", ["", "optolink2mqtt/request/"])
-def test_command_messages_are_queued(monkeypatch, request_topic):
-    client, message_queue = make_client(monkeypatch, request_topic)
+def test_command_messages_are_queued(monkeypatch):
+    client, message_queue = make_client(monkeypatch)
     msg = Mock(topic=COMMAND_TOPIC, payload=b"45")
 
     client.on_message(None, None, msg)
@@ -44,9 +40,8 @@ def test_command_messages_are_queued(monkeypatch, request_topic):
     assert message_queue.get_nowait() is msg
 
 
-@pytest.mark.parametrize("request_topic", ["", "optolink2mqtt/request/"])
-def test_ha_status_online_requests_discovery(monkeypatch, request_topic):
-    client, message_queue = make_client(monkeypatch, request_topic)
+def test_ha_status_online_requests_discovery(monkeypatch):
+    client, message_queue = make_client(monkeypatch)
 
     client.on_message(None, None, Mock(topic=HA_STATUS_TOPIC, payload=b"online"))
 
@@ -54,16 +49,8 @@ def test_ha_status_online_requests_discovery(monkeypatch, request_topic):
     assert message_queue.empty()
 
 
-def test_request_topic_messages_are_not_queued(monkeypatch):
-    client, message_queue = make_client(monkeypatch, "optolink2mqtt/request/")
-
-    client.on_message(None, None, Mock(topic="optolink2mqtt/request/foo", payload=b"x"))
-
-    assert message_queue.empty()
-
-
 def test_disabled_ha_status_topic_does_not_swallow_messages(monkeypatch):
-    client, message_queue = make_client(monkeypatch, "", ha_status_topic="")
+    client, message_queue = make_client(monkeypatch, ha_status_topic="")
     msg = Mock(topic=COMMAND_TOPIC, payload=b"45")
 
     client.on_message(None, None, msg)

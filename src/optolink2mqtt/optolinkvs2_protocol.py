@@ -103,8 +103,9 @@ class ErrorCode(enum.IntEnum):
     # Possible RX errors:
     # please note that an ErrorMessage may be returned in a number of cases like:
     # attempt to read/write an invalid address; attempt to read/write an invalid number of bytes
-    FirstRXError = 2
+    # (the first name of a value is the one shown to the user, so aliases come after it)
     ErrorMessage = 2
+    FirstRXError = 2
     NACK = 3
     Byte0UnknownError = 4
     STXError = 5
@@ -119,8 +120,8 @@ class ErrorCode(enum.IntEnum):
     LastRXError = 11
 
     # Possible TX errors:
-    FirstTXError = 12
     WriteFailure = 12
+    FirstTXError = 12
     # the request cannot be encoded in a VS2 telegram (address or length out of range);
     # nothing is sent to the device
     InvalidRequest = 13

@@ -56,6 +56,7 @@ def test_setup_exits_cleanly_on_invalid_ha_discovery(monkeypatch):
         },
         "registers_poll_list": [make_register_def(True, "sensor")],
     }
+    config.get_enabled_commands.return_value = {}
     config_class = Mock(return_value=config)
     config_class.get_default_config_file_name.return_value = ["optolink2mqtt.yaml"]
     monkeypatch.setattr("optolink2mqtt.optolink2mqtt_app.Config", config_class)

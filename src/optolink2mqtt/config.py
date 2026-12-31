@@ -26,6 +26,7 @@ from yamale import YamaleError
 from platformdirs import PlatformDirs
 import socket
 
+from . import register_commands
 from .datetime_bcd import parse_timezone
 from .ha_units import HA_MEASUREMENT_UNITS
 from .ha_support import (
@@ -155,8 +156,12 @@ class Config:
         # add default values for optional configuration parameters, if they're missing:
         self._fill_defaults_logging()
         self._fill_defaults_mqtt()
+        self._fill_defaults_http()
         self._fill_defaults_optolink()
         self._apply_mqtt_password_from_env()
+        self._apply_http_auth_token_from_env()
+        self._check_mqtt_commands()
+        self._check_http_commands()
         self._check_mqtt_broker_security()
 
         # add default values for optional configuration parameters in registers_poll_list
@@ -364,8 +369,14 @@ class Config:
             if m["publish_topic_prefix"][-1] != "/":
                 m["publish_topic_prefix"] += "/"
 
-        if "request_topic" not in m:
-            m["request_topic"] = "request"
+        if m.pop("request_topic", None) is not None:
+            logging.warning(
+                "The 'mqtt.request_topic' setting is deprecated and ignored: it never had any "
+                "effect. Remove it, and use 'mqtt.commands' to read and write registers over MQTT"
+            )
+
+        # mqtt.commands object
+        Config._fill_defaults_commands(m, "topic", "optolink2mqtt/")
 
         # mqtt.ha_discovery object
         if "ha_discovery" not in m:
@@ -380,25 +391,163 @@ class Config:
         # enhance the original config with the one containing all settings:
         self.config["mqtt"] = m
 
-    def _apply_mqtt_password_from_env(self):
-        password = os.getenv("MQTT_BROKER_PASSWORD")
-        if password is not None:
-            self.config["mqtt"]["broker"]["password"] = password
-            return
+    def _fill_defaults_http(self):
+        if self.config.get("http") is None:
+            self.config["http"] = {}
+        h = self.config["http"]
+        for key, default in (
+            ("host", "127.0.0.1"),
+            ("port", 8080),
+            ("auth_token", None),
+        ):
+            if h.get(key) is None:
+                h[key] = default
+        Config._fill_defaults_commands(h, "path", "/api/")
 
-        password_file = os.getenv("MQTT_BROKER_PASSWORD_FILE")
-        if password_file is None:
+    @staticmethod
+    def _fill_defaults_commands(section: dict, key: str, prefix: str) -> None:
+        """
+        Fills the "commands" section of "mqtt" or "http", where each command has a
+        "topic" or "path" (the given key), defaulting to the prefix plus its name.
+        """
+        if section.get("commands") is None:
+            section["commands"] = {}
+        for name in register_commands.COMMANDS:
+            if section["commands"].get(name) is None:
+                section["commands"][name] = {}
+            command = section["commands"][name]
+            if command.get("enabled") is None:
+                command["enabled"] = False
+            if command.get(key) is None:
+                command[key] = prefix + name
+
+    def _check_mqtt_commands(self) -> None:
+        """
+        Checks the topics of the enabled MQTT commands. Raises ValueError if invalid.
+        """
+        topics = self.get_enabled_commands("mqtt")
+        for topic, name in topics.items():
+            if topic == "" or any(c in topic for c in "+#\0"):
+                raise ValueError(
+                    f"Invalid 'mqtt.commands.{name}.topic' attribute in configuration file: "
+                    f"{topic!r} must be a non-empty MQTT topic without wildcards"
+                )
+            if Config.get_response_topic(topic) in topics:
+                raise ValueError(
+                    f"Invalid 'mqtt.commands' in configuration file: the responses of '{name}' "
+                    f"would be published on '{Config.get_response_topic(topic)}', which is the "
+                    "topic of another command"
+                )
+            if topic == Config.get_ha_status_topic(self.config["mqtt"]["ha_discovery"]):
+                raise ValueError(
+                    f"Invalid 'mqtt.commands.{name}.topic' attribute in configuration file: "
+                    f"{topic!r} is the status topic of HomeAssistant"
+                )
+
+    def _check_http_commands(self) -> None:
+        """
+        Checks the settings of the HTTP server, if used. Raises ValueError if invalid.
+        """
+        paths = self.get_enabled_commands("http")
+        if not paths:
             return
+        for path, name in paths.items():
+            # http.server collapses the leading slashes of the requests into one
+            if (
+                not path.startswith("/")
+                or path.startswith("//")
+                or any(c in path for c in "?# ")
+            ):
+                raise ValueError(
+                    f"Invalid 'http.commands.{name}.path' attribute in configuration file: "
+                    f"{path!r} must start with a single '/' and contain no spaces, '?' or '#'"
+                )
+
+        token = self.config["http"]["auth_token"]
+        if token is not None and token.strip() == "":
+            # most likely a mistake: don't silently disable the authentication
+            raise ValueError("The HTTP authentication token is empty")
+        if token is not None and token != token.strip():
+            # HTTP clients and servers drop them: no request could be authenticated
+            raise ValueError(
+                "The HTTP authentication token starts or ends with whitespace"
+            )
+        if token is None and register_commands.WRITE_REGISTER in paths.values():
+            logging.warning(
+                "Any HTTP client reaching this host can write any register of the device: "
+                "set 'http.auth_token' to require authentication"
+            )
+
+    def get_enabled_commands(self, section: str) -> dict:
+        """
+        Returns the names of the enabled commands of the "mqtt" or "http" section, keyed
+        by their topic or path. Raises ValueError if two of them share it.
+        """
+        key = {"mqtt": "topic", "http": "path"}[section]
+        ret = {}
+        for name, command in self.config[section]["commands"].items():
+            if not command["enabled"]:
+                continue
+            if command[key] in ret:
+                raise ValueError(
+                    f"Invalid '{section}.commands' in configuration file: '{ret[command[key]]}' "
+                    f"and '{name}' have the same {key} '{command[key]}'"
+                )
+            ret[command[key]] = name
+        return ret
+
+    @staticmethod
+    def get_ha_status_topic(ha_discovery_config: dict) -> str:
+        """
+        Returns the topic where HomeAssistant announces its status, given the
+        "mqtt.ha_discovery" section, or an empty string if the discovery is disabled.
+        """
+        if ha_discovery_config["enabled"]:
+            return ha_discovery_config["topic"] + "/status"
+        return ""
+
+    @staticmethod
+    def get_response_topic(command_topic: str) -> str:
+        """
+        Returns the MQTT topic where the responses to a command are published.
+        """
+        return f"{command_topic}/response"
+
+    @staticmethod
+    def _read_secret_from_env(env_name: str, description: str):
+        """
+        Returns the secret in the given environment variable, or else in the file named by
+        the variable with the "_FILE" suffix. Returns None if neither is set.
+        """
+        secret = os.getenv(env_name)
+        if secret is not None:
+            return secret
+
+        secret_file = os.getenv(f"{env_name}_FILE")
+        if secret_file is None:
+            return None
 
         try:
-            with open(password_file, encoding="utf-8") as file:
-                password = file.read().rstrip("\r\n")
+            with open(secret_file, encoding="utf-8") as file:
+                return file.read().rstrip("\r\n")
         except OSError as e:
             raise ValueError(
-                f"Error reading MQTT broker password file '{password_file}': {e}"
+                f"Error reading {description} file '{secret_file}': {e}"
             ) from e
 
-        self.config["mqtt"]["broker"]["password"] = password
+    def _apply_http_auth_token_from_env(self):
+        token = Config._read_secret_from_env(
+            "HTTP_AUTH_TOKEN", "HTTP authentication token"
+        )
+        if token is not None:
+            self.config["http"]["auth_token"] = token
+
+    def _apply_mqtt_password_from_env(self):
+        password = Config._read_secret_from_env(
+            "MQTT_BROKER_PASSWORD", "MQTT broker password"
+        )
+        if password is not None:
+            self.config["mqtt"]["broker"]["password"] = password
 
     def _check_mqtt_broker_security(self):
         b = self.config["mqtt"]["broker"]

@@ -73,7 +73,6 @@ def run_setup(monkeypatch, register_defs):
             "ha_discovery": {},
             "publish_topic_prefix": "prefix/",
             "clientid": "test",
-            "request_topic": "",
             "qos": 0,
             "retain": False,
             "reconnect_period_sec": 1,
@@ -89,6 +88,7 @@ def run_setup(monkeypatch, register_defs):
         "logging": {"report_status_period_sec": 0},
         "registers_poll_list": register_defs,
     }
+    config.get_enabled_commands.return_value = {}
     config_class = Mock(return_value=config)
     config_class.get_default_config_file_name.return_value = ["optolink2mqtt.yaml"]
     monkeypatch.setattr("optolink2mqtt.optolink2mqtt_app.Config", config_class)

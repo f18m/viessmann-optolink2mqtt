@@ -138,27 +138,12 @@ def build_register(args: argparse.Namespace) -> OptolinkVS2Register:
     Builds the register to read from the command line arguments.
     Raises ValueError if they do not describe a valid register.
     """
-    return OptolinkVS2Register(
-        {
-            "name": f"register_0x{args.address:04x}",
-            "register": {
-                "address": args.address,
-                "length": args.length,
-                "type": "float" if args.scale_factor != 1.0 else "int",
-                "encoding": "little_endian",
-                "signed": args.signed,
-                "scale_factor": args.scale_factor,
-                "enum": None,
-                "writable": False,
-            },
-            "processing": {
-                "sampling_period_seconds": 60,
-                "byte_filter": args.byte_filter,
-                "formatter": None,
-            },
-            "ha_discovery": None,
-        },
-        mqtt_base_topic="",
+    return OptolinkVS2Register.from_parameters(
+        args.address,
+        args.length,
+        signed=args.signed,
+        scale_factor=args.scale_factor,
+        byte_filter=args.byte_filter,
     )
 
 
