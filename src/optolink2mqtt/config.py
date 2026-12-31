@@ -46,6 +46,9 @@ class Config:
     CONFIG_FILE_NAME = "optolink2mqtt.yaml"
     CONFIG_SCHEMA_FILE_NAME = "optolink2mqtt.schema.yaml"
 
+    # the HTTP path of a command is this prefix followed by its name
+    HTTP_PATH_PREFIX = "/api/"
+
     # Version of the configuration file format accepted by this release, set in the top-level
     # "config_version" key. Bump it on every change that makes existing configuration files
     # invalid, and add the matching conversion to the upgrade tool in docs/config-upgrade/.
@@ -160,7 +163,6 @@ class Config:
         self._fill_defaults_optolink()
         self._apply_mqtt_password_from_env()
         self._apply_http_auth_token_from_env()
-        self._check_mqtt_commands()
         self._check_http_commands()
         self._check_mqtt_broker_security()
 
@@ -376,7 +378,7 @@ class Config:
             )
 
         # mqtt.commands object
-        Config._fill_defaults_commands(m, "topic", "optolink2mqtt/")
+        Config._fill_defaults_commands(m)
 
         # mqtt.ha_discovery object
         if "ha_discovery" not in m:
@@ -402,66 +404,28 @@ class Config:
         ):
             if h.get(key) is None:
                 h[key] = default
-        Config._fill_defaults_commands(h, "path", "/api/")
+        Config._fill_defaults_commands(h)
 
     @staticmethod
-    def _fill_defaults_commands(section: dict, key: str, prefix: str) -> None:
+    def _fill_defaults_commands(section: dict) -> None:
         """
-        Fills the "commands" section of "mqtt" or "http", where each command has a
-        "topic" or "path" (the given key), defaulting to the prefix plus its name.
+        Fills the "commands" section of "mqtt" or "http".
         """
         if section.get("commands") is None:
             section["commands"] = {}
         for name in register_commands.COMMANDS:
             if section["commands"].get(name) is None:
                 section["commands"][name] = {}
-            command = section["commands"][name]
-            if command.get("enabled") is None:
-                command["enabled"] = False
-            if command.get(key) is None:
-                command[key] = prefix + name
-
-    def _check_mqtt_commands(self) -> None:
-        """
-        Checks the topics of the enabled MQTT commands. Raises ValueError if invalid.
-        """
-        topics = self.get_enabled_commands("mqtt")
-        for topic, name in topics.items():
-            if topic == "" or any(c in topic for c in "+#\0"):
-                raise ValueError(
-                    f"Invalid 'mqtt.commands.{name}.topic' attribute in configuration file: "
-                    f"{topic!r} must be a non-empty MQTT topic without wildcards"
-                )
-            if Config.get_response_topic(topic) in topics:
-                raise ValueError(
-                    f"Invalid 'mqtt.commands' in configuration file: the responses of '{name}' "
-                    f"would be published on '{Config.get_response_topic(topic)}', which is the "
-                    "topic of another command"
-                )
-            if topic == Config.get_ha_status_topic(self.config["mqtt"]["ha_discovery"]):
-                raise ValueError(
-                    f"Invalid 'mqtt.commands.{name}.topic' attribute in configuration file: "
-                    f"{topic!r} is the status topic of HomeAssistant"
-                )
+            if section["commands"][name].get("enabled") is None:
+                section["commands"][name]["enabled"] = False
 
     def _check_http_commands(self) -> None:
         """
         Checks the settings of the HTTP server, if used. Raises ValueError if invalid.
         """
-        paths = self.get_enabled_commands("http")
-        if not paths:
+        commands = self.get_enabled_commands("http").values()
+        if not commands:
             return
-        for path, name in paths.items():
-            # http.server collapses the leading slashes of the requests into one
-            if (
-                not path.startswith("/")
-                or path.startswith("//")
-                or any(c in path for c in "?# ")
-            ):
-                raise ValueError(
-                    f"Invalid 'http.commands.{name}.path' attribute in configuration file: "
-                    f"{path!r} must start with a single '/' and contain no spaces, '?' or '#'"
-                )
 
         token = self.config["http"]["auth_token"]
         if token is not None and token.strip() == "":
@@ -472,7 +436,7 @@ class Config:
             raise ValueError(
                 "The HTTP authentication token starts or ends with whitespace"
             )
-        if token is None and register_commands.WRITE_REGISTER in paths.values():
+        if token is None and register_commands.WRITE_REGISTER in commands:
             logging.warning(
                 "Any HTTP client reaching this host can write any register of the device: "
                 "set 'http.auth_token' to require authentication"
@@ -481,20 +445,18 @@ class Config:
     def get_enabled_commands(self, section: str) -> dict:
         """
         Returns the names of the enabled commands of the "mqtt" or "http" section, keyed
-        by their topic or path. Raises ValueError if two of them share it.
+        by the topic or the path of their requests, which are not configurable:
+        "<publish_topic_prefix>/<command>" and "/api/<command>".
         """
-        key = {"mqtt": "topic", "http": "path"}[section]
-        ret = {}
-        for name, command in self.config[section]["commands"].items():
-            if not command["enabled"]:
-                continue
-            if command[key] in ret:
-                raise ValueError(
-                    f"Invalid '{section}.commands' in configuration file: '{ret[command[key]]}' "
-                    f"and '{name}' have the same {key} '{command[key]}'"
-                )
-            ret[command[key]] = name
-        return ret
+        prefix = {
+            "mqtt": self.config["mqtt"]["publish_topic_prefix"],
+            "http": Config.HTTP_PATH_PREFIX,
+        }[section]
+        return {
+            prefix + name: name
+            for name, command in self.config[section]["commands"].items()
+            if command["enabled"]
+        }
 
     @staticmethod
     def get_ha_status_topic(ha_discovery_config: dict) -> str:

@@ -402,10 +402,8 @@ mqtt:
   commands:
     read_register:
       enabled: true
-      topic: "optolink2mqtt/read_register"    # default
     write_register:
       enabled: false
-      topic: "optolink2mqtt/write_register"   # default
 
 http:
   host: 127.0.0.1  # default; 0.0.0.0 accepts connections from the network
@@ -414,11 +412,18 @@ http:
   commands:
     read_register:
       enabled: true
-      path: "/api/read_register"              # default
     write_register:
       enabled: false
-      path: "/api/write_register"             # default
 ```
+
+The topics and the paths are fixed. Once a command is enabled, use:
+
+| Command | MQTT request topic | MQTT response topic | HTTP request |
+|---|---|---|---|
+| `read_register` | `<publish_topic_prefix>/read_register` | `<publish_topic_prefix>/read_register/response` | `POST /api/read_register` |
+| `write_register` | `<publish_topic_prefix>/write_register` | `<publish_topic_prefix>/write_register/response` | `POST /api/write_register` |
+
+`<publish_topic_prefix>` is the `mqtt.publish_topic_prefix` setting, the same prefix of the topics of the registers. It defaults to `optolink2mqtt/<hostname>`, e.g. `optolink2mqtt/raspberrypi/read_register`.
 
 > [!WARNING]
 > `write_register` can write **any** register: the `writable` key and the `min`/`max` limits of `registers_poll_list` don't apply to it. A wrong value can change how your heating system behaves. Enable it only if every client that can reach the MQTT topic or the HTTP port is trusted.
@@ -465,15 +470,15 @@ A failure returns an error:
 
 ### Over MQTT
 
-Publish the request on the topic of the command; the response is published on the same topic followed by `/response`. All clients share that topic, so use `request_id` to recognize your response:
+Publish the request on the topic of the command, and wait for the response on the same topic followed by `/response`. All clients share the response topic, so use `request_id` to recognize your response:
 
 ```sh
-mosquitto_sub -t optolink2mqtt/read_register/response &
-mosquitto_pub -t optolink2mqtt/read_register \
+mosquitto_sub -t optolink2mqtt/raspberrypi/read_register/response &
+mosquitto_pub -t optolink2mqtt/raspberrypi/read_register \
     -m '{"address": "0x0800", "length": 2, "signed": true, "scale_factor": 0.1, "request_id": "42"}'
 ```
 
-Retained requests are ignored, since the broker would send them again at every reconnection. If several `optolink2mqtt` instances use the same broker, give each one its own topics.
+Retained requests are ignored, since the broker would send them again at every reconnection. If several `optolink2mqtt` instances use the same broker, give each one its own `publish_topic_prefix`, unless their hostnames differ.
 
 ### Over HTTP
 
@@ -487,7 +492,7 @@ curl -X POST http://127.0.0.1:8080/api/read_register \
 
 The `Authorization` header is needed only if `http.auth_token` is set. The token can also come from the `HTTP_AUTH_TOKEN` environment variable, or from the file named by `HTTP_AUTH_TOKEN_FILE`; both override the YAML configuration. The API has no TLS support: use a reverse proxy if you need HTTPS.
 
-With Docker, set `http.host: 0.0.0.0` and publish the port, e.g. with `-p 127.0.0.1:8080:8080`.
+With Docker, set `http.host: 0.0.0.0` and publish the port: uncomment `ports` in [docker-compose.yml](./docker-compose.yml), or pass `-p 127.0.0.1:8080:8080` to `docker run`. Replace `127.0.0.1` with `0.0.0.0` in the mapping only if other computers must reach the API.
 
 `optolink2mqtt` exits with code 8 at startup if it cannot listen on the configured address and port.
 
