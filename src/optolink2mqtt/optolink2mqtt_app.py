@@ -337,8 +337,6 @@ class Optolink2MqttApp:
         )
         self.mqtt_commands = self.config.get_enabled_commands("mqtt")
         self.http_commands = self.config.get_enabled_commands("http")
-        reserved_topics = set(self.mqtt_commands)
-        reserved_topics.update(Config.get_response_topic(t) for t in self.mqtt_commands)
         i = 0
         for reg in register_list:
             try:
@@ -362,13 +360,15 @@ class Optolink2MqttApp:
                 )
                 return 4
 
-            for topic in (register_instance.get_mqtt_state_topic(), cmd_topic):
-                if topic in reserved_topics:
-                    logging.error(
-                        f"Register definition #{i} '{register_instance.name}' maps to the MQTT "
-                        f"topic '{topic}', which is used by 'mqtt.commands'. Aborting."
-                    )
-                    return 4
+            # the commands share the topic prefix of the registers
+            state_topic = register_instance.get_mqtt_state_topic()
+            if state_topic in self.mqtt_commands:
+                logging.error(
+                    f"Register definition #{i} '{register_instance.name}' maps to the MQTT "
+                    f"topic '{state_topic}', which is used by 'mqtt.commands': rename the "
+                    "register. Aborting."
+                )
+                return 4
 
             logging.info(
                 f"Definition of register#{i}: {register_instance.get_human_readable_description()}"

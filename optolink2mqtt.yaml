@@ -89,19 +89,25 @@ mqtt:
   # according to your optolink2mqtt scheduling rules.
   reconnect_period_sec: 5
 
+  # publish_topic_prefix: the prefix of every topic used by optolink2mqtt; it defaults to
+  # "optolink2mqtt/<hostname>", where <hostname> is the one of the computer (or container)
+  #publish_topic_prefix: "optolink2mqtt/heatpump"
+
   # commands: read or write ANY register of the device, even if missing from "registers_poll_list",
-  # by publishing a JSON request on a topic; the JSON response is published on '<topic>/response'.
+  # by publishing a JSON request. The topics are fixed; once a command is enabled, use:
+  #   read_register:   request  <publish_topic_prefix>/read_register
+  #                    response <publish_topic_prefix>/read_register/response
+  #   write_register:  request  <publish_topic_prefix>/write_register
+  #                    response <publish_topic_prefix>/write_register/response
   # See "Reading and writing registers over MQTT and HTTP" in the README for their format.
   commands:
     read_register:
       enabled: false
-      topic: "optolink2mqtt/read_register"
     # WARNING: write_register is not limited by the "writable" key of the registers, nor by the
     # "min" and "max" of their "ha_discovery" section: a wrong value can change how the heating
     # system behaves. Any client allowed to publish on the topic can use it.
     write_register:
       enabled: false
-      topic: "optolink2mqtt/write_register"
 
   ha_discovery:
     # ha_discovery.enabled: if set to true, optolink2mqtt will publish a "homeassistant" MQTT discovery topic
@@ -118,10 +124,14 @@ mqtt:
     device_name: "Vitocal"  # or Vitodens, etc
 
 # http: the same commands of "mqtt.commands", as HTTP POST requests with a JSON body.
-# The HTTP server is started only if at least one command is enabled.
+# The HTTP server is started only if at least one command is enabled. The paths are fixed; once a
+# command is enabled, use:
+#   read_register:   POST http://<host>:<port>/api/read_register
+#   write_register:  POST http://<host>:<port>/api/write_register
 http:
   # host: address to listen on. The default accepts only connections from this computer; use
-  # "0.0.0.0" to accept them from the network, which is also needed in Docker.
+  # "0.0.0.0" to accept them from the network, which is also needed in Docker, together with
+  # the port mapping (see "ports" in docker-compose.yml).
   host: 127.0.0.1
   port: 8080
   # auth_token: if set, requests must carry the header 'Authorization: Bearer <auth_token>'.
@@ -132,11 +142,9 @@ http:
   commands:
     read_register:
       enabled: false
-      path: "/api/read_register"
     # WARNING: see mqtt.commands.write_register
     write_register:
       enabled: false
-      path: "/api/write_register"
 
 # this is the core of config, defininig which registers should be read by optolink2mqtt, how frequently and
 # how they should be published to MQTT

@@ -157,8 +157,9 @@ MQTT broker ───────────────────> MqttClien
 - Topics: state `<publish_topic_prefix>/<sanitized name>`, command `<publish_topic_prefix>/<sanitized name>/set`
   (subscribed only for `writable` registers). Names are sanitized to `[a-z0-9_]`; two registers
   mapping to the same topic are rejected at startup.
-- Commands: requests on `mqtt.commands.<command>.topic`, responses (never retained) on
-  `<topic>/response`. Registers mapping to one of these topics are rejected at startup.
+- Commands: requests on `<publish_topic_prefix>/<command>`, responses (never retained) on
+  `<publish_topic_prefix>/<command>/response`; over HTTP, `POST /api/<command>`. Topics and paths are
+  not configurable. Registers mapping to the topic of an enabled command are rejected at startup.
 - Diagnostics are published under `optolink2mqtt_status` (`online`/`offline`, also the MQTT last will),
   with the Optolink connection state and error/disconnect counters below it.
 - HA discovery messages are (re)published on every new broker connection and whenever Home Assistant

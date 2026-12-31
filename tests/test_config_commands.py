@@ -4,6 +4,7 @@ Tests for the "mqtt.commands" and "http" configuration sections (GitHub issue #1
 
 import json
 import os
+import socket
 import sys
 from unittest.mock import Mock
 
@@ -21,7 +22,7 @@ config_version: 2
 optolink:
   serial_port: /dev/ttyUSB0
 mqtt:
-  publish_topic_prefix: optolink2mqtt
+  publish_topic_prefix: {prefix}
   broker:
     host: localhost
 {mqtt}
@@ -42,9 +43,11 @@ def no_token_in_env(monkeypatch):
     monkeypatch.delenv("HTTP_AUTH_TOKEN_FILE", raising=False)
 
 
-def write(tmp_path, mqtt="", http="", name="reg") -> str:
+def write(tmp_path, mqtt="", http="", name="reg", prefix="my/prefix") -> str:
     path = tmp_path / "optolink2mqtt.yaml"
-    path.write_text(CONFIG.format(mqtt=mqtt, http=http, name=name), encoding="utf-8")
+    path.write_text(
+        CONFIG.format(mqtt=mqtt, http=http, name=name, prefix=prefix), encoding="utf-8"
+    )
     return str(path)
 
 
@@ -54,71 +57,68 @@ def load(tmp_path, **kwargs) -> Config:
     return config
 
 
-def commands(key: str, read: str, write: str, indent: str = "  ") -> str:
-    return (
-        f"{indent}commands:\n"
-        f"{indent}  read_register: {{enabled: true, {key}: '{read}'}}\n"
-        f"{indent}  write_register: {{enabled: true, {key}: '{write}'}}\n"
-    )
-
-
 @pytest.mark.parametrize("http", ["", "http:", "http:\n  commands:"])
 def test_commands_are_disabled_by_default(tmp_path, http):
     config = load(tmp_path, http=http)
     assert config.config["mqtt"]["commands"] == {
-        "read_register": {"enabled": False, "topic": "optolink2mqtt/read_register"},
-        "write_register": {"enabled": False, "topic": "optolink2mqtt/write_register"},
+        "read_register": {"enabled": False},
+        "write_register": {"enabled": False},
     }
     assert config.config["http"] == {
         "host": "127.0.0.1",
         "port": 8080,
         "auth_token": None,
         "commands": {
-            "read_register": {"enabled": False, "path": "/api/read_register"},
-            "write_register": {"enabled": False, "path": "/api/write_register"},
+            "read_register": {"enabled": False},
+            "write_register": {"enabled": False},
         },
     }
     assert config.get_enabled_commands("mqtt") == {}
     assert config.get_enabled_commands("http") == {}
 
 
-def test_enabled_commands(tmp_path):
+ENABLED = "commands: {read_register: {enabled: true}, write_register: {enabled: true}}"
+
+
+@pytest.mark.parametrize("prefix", ["my/prefix", "my/prefix/"])
+def test_topics_and_paths_of_the_enabled_commands(tmp_path, prefix):
     config = load(
-        tmp_path,
-        mqtt="  commands: {read_register: {enabled: true}}",
-        http="http: {commands: {write_register: {enabled: true, path: /w}}}",
+        tmp_path, mqtt=f"  {ENABLED}", http=f"http: {{{ENABLED}}}", prefix=prefix
     )
     assert config.get_enabled_commands("mqtt") == {
-        "optolink2mqtt/read_register": "read_register"
+        "my/prefix/read_register": "read_register",
+        "my/prefix/write_register": "write_register",
     }
-    assert config.get_enabled_commands("http") == {"/w": "write_register"}
+    assert config.get_enabled_commands("http") == {
+        "/api/read_register": "read_register",
+        "/api/write_register": "write_register",
+    }
 
 
-@pytest.mark.parametrize(
-    "read,write", [("a", "a"), ("a/+", "b"), ("#", "b"), ("", "b"), ("a", "a/response")]
-)
-def test_invalid_topics_are_refused(tmp_path, read, write):
-    with pytest.raises(ValueError, match="mqtt.commands"):
-        load(tmp_path, mqtt=commands("topic", read, write))
+def test_only_the_enabled_command_is_returned(tmp_path):
+    config = load(tmp_path, mqtt="  commands: {write_register: {enabled: true}}")
+    assert list(config.get_enabled_commands("mqtt").values()) == ["write_register"]
+    assert config.get_enabled_commands("http") == {}
 
 
-def test_home_assistant_status_topic_is_refused_only_with_discovery(tmp_path):
-    mqtt = commands("topic", "ha/status", "b") + (
-        "\n  ha_discovery: {enabled: ENABLED, topic: ha}"
+def test_default_topics_start_with_the_hostname_like_the_registers(tmp_path):
+    path = write(tmp_path, mqtt=f"  {ENABLED}")
+    with open(path, encoding="utf-8") as f:
+        text = f.read().replace("  publish_topic_prefix: my/prefix\n", "")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    config = Config()
+    config.load(path)
+    assert f"optolink2mqtt/{socket.gethostname()}/read_register" in (
+        config.get_enabled_commands("mqtt")
     )
-    with pytest.raises(ValueError, match="status topic of HomeAssistant"):
-        load(tmp_path, mqtt=mqtt.replace("ENABLED", "true"))
-    assert "ha/status" in load(
-        tmp_path, mqtt=mqtt.replace("ENABLED", "false")
-    ).get_enabled_commands("mqtt")
 
 
-@pytest.mark.parametrize(
-    "read,write", [("/a", "/a"), ("a", "/b"), ("/a?b", "/b"), ("//a", "/b")]
-)
-def test_invalid_paths_are_refused(tmp_path, read, write):
-    with pytest.raises(ValueError, match="http.commands"):
-        load(tmp_path, http="http:\n" + commands("path", read, write))
+def test_topics_and_paths_are_not_configurable(tmp_path):
+    with pytest.raises(ValueError, match="mqtt.commands.read_register.topic"):
+        load(tmp_path, mqtt="  commands: {read_register: {enabled: true, topic: a}}")
+    with pytest.raises(ValueError, match="http.commands.read_register.path"):
+        load(tmp_path, http="http: {commands: {read_register: {path: /a}}}")
 
 
 def test_request_topic_is_ignored_with_a_warning(tmp_path, caplog):
@@ -164,17 +164,13 @@ def test_http_writes_without_token_log_a_warning(tmp_path, caplog):
 
 
 @pytest.mark.parametrize(
-    "name,topic",
-    [
-        ("read_register", "optolink2mqtt/read_register"),
-        ("reg", "optolink2mqtt/reg/set"),
-        ("response", "optolink2mqtt"),
-    ],
+    "enabled,name,exit_code",
+    [("true", "Read Register", 4), ("true", "reg", 0), ("false", "Read Register", 0)],
 )
-def test_register_sharing_a_command_topic_is_refused(
-    tmp_path, monkeypatch, caplog, name, topic
+def test_register_sharing_the_topic_of_an_enabled_command_is_refused(
+    tmp_path, monkeypatch, caplog, enabled, name, exit_code
 ):
-    mqtt = f"  commands: {{read_register: {{enabled: true, topic: {topic}}}}}"
+    mqtt = f"  commands: {{read_register: {{enabled: {enabled}}}}}"
     monkeypatch.setenv("OPTOLINK2MQTT_CONFIG", write(tmp_path, mqtt=mqtt, name=name))
     monkeypatch.setattr(sys, "argv", ["optolink2mqtt"])
     monkeypatch.setattr(Config, "apply_logging_config", lambda self: None)
@@ -182,5 +178,5 @@ def test_register_sharing_a_command_topic_is_refused(
     monkeypatch.setattr(
         Optolink2MqttApp, "get_embedded_version", staticmethod(lambda: "test")
     )
-    assert Optolink2MqttApp().setup() == 4
-    assert "used by 'mqtt.commands'" in caplog.text
+    assert Optolink2MqttApp().setup() == exit_code
+    assert ("used by 'mqtt.commands'" in caplog.text) == (exit_code == 4)
